@@ -40,6 +40,13 @@
 - **Apps Script 直接提供網頁**（不用 GitHub Pages）：在同一個 Apps Script 專案「新增 → HTML」，檔名 `Index`，把 `index.html` 整個貼上，部署後打開 `/exec` 網址就是記帳本。這種方式不需要設定網址，只要輸入通行碼。
 - 本機試用：`python3 -m http.server` 後打開 http://localhost:8000 。
 
+## 安裝成手機 App
+
+- **Android（Chrome）**：打開記帳網址 → 右上角 ⋮ →「**安裝應用程式**」（或網址列出現的安裝提示）。裝好後在 App 清單和主畫面都會有「記帳本」，打開是全螢幕、沒有網址列。
+- **iPhone（Safari）**：分享 ⬆️ →「**加入主畫面**」。iPhone 上的主畫面 App 和 Safari 的資料是分開的，第一次打開要再輸入一次通行碼，記帳資料會從雲端同步下來。
+- 沒有網路也打得開、可以記帳，等有網路會自動同步。
+- 圖示由 `node tools/make-icons.js` 產生（`--preview` 另存預覽圖），改圖示請改這支程式再重新產生。
+
 ## 測試
 
 需要 Node 與 Playwright（`npm i -D playwright && npx playwright install chromium`）。
@@ -53,6 +60,7 @@ node tests/run-all.js
 | `check-syntax.js` | 所有程式的語法、字級跟著 `--fz` |
 | `merge-props.js` | 前後端合併程式一字不差；交換律、結合律、冪等、留最新（1000 組隨機）；怪資料 |
 | `backend-props.js` | 模擬試算表執行 `Code.gs`：通行碼、白名單、兩台裝置交錯存 300 步不遺失、分段存大資料、報表數字、公式跳脫 |
+| `pwa.js` | 可以安裝成 App：manifest 與圖示、Chrome 自己的安裝條件檢查（含少了 manifest 的對照組）、沒網路打得開、有網路拿最新版 |
 | `sync.js` | 兩個瀏覽器連到模擬後端：離線記帳後合併、刪除與修改同步、失敗重試、通行碼錯誤、離開頁面補送 |
 | `mobile.js` | 10 個畫面 × 7 種尺寸（320～1440）× 深淺色：不超出螢幕、文字不被擠出、不被頁籤蓋住（`--shots` 存截圖） |
 | `e2e.js` | 實際操作：算式金額、記帳／修改／刪除、轉帳與餘額、預算提醒、報表、分類、搜尋、跳脫、備份匯入、CSV、深色、隨機點擊 |

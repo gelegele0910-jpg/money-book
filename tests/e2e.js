@@ -166,6 +166,10 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     if (!tips.some(t => t.includes('收入 $30,000'))) bad.push('6 個月提示沒有收入');
     await page.click('[data-tip*="收入 $30,000"]', { force: true });
     if (!(await page.isVisible('#tip'))) bad.push('點柱子沒有提示');
+    // 6 個月收支在頁面底部，往上捲回頂端（要真的有移動才算數）
+    if ((await page.evaluate(() => scrollY)) < 50) bad.push('前提不成立：頁面沒有往下捲');
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#tip')).display === 'none', null, { timeout: 3000 }).catch(() => bad.push('捲動後提示沒有收起來'));
     await page.click('details.tbl summary');
     if (!(await page.textContent('table')).includes('30,000')) bad.push('表格沒有數字');
     await act('mon', '[data-d="-1"]');

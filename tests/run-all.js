@@ -8,6 +8,7 @@ const suites = [
   ['合併規則', 'merge-props.js', []],
   ['後端', 'backend-props.js', []],
   ['雲端同步', 'sync.js', []],
+  ['安裝成 App', 'pwa.js', []],
   ['手機版面', 'mobile.js', []],
   ['端到端', 'e2e.js', quick ? ['--clicks=60'] : []]
 ];

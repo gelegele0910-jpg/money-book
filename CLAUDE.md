@@ -9,6 +9,12 @@
 - `apps-script/Code.gs`：後端，資料存在 Google 試算表。
 - `tests/`：獨立 Node 腳本（只需要 Playwright），`node tests/run-all.js` 全部執行。
 
+## 安裝成 App（PWA）
+
+- `manifest.webmanifest`（`display: standalone`）、圖示 `icon-192.png`、`icon-512.png`、`icon-maskable-512.png`、`apple-touch-icon.png`、`favicon-32.png`，都由 `node tools/make-icons.js` 產生，改圖示請改程式重新產生。
+- `sw.js`：同網站的 GET 先網路、失敗才用快取（所以改版馬上生效、沒網路也打得開）；雲端同步是別的網站，不經過它。新增網頁要用到的檔案時加進 `SHELL`。只在 https／localhost 且不是 Apps Script 版時註冊。
+- `tests/pwa.js` 的安裝檢查要用完整版 chromium（`channel: 'chromium'`）＋一般使用者資料夾：無頭模式與無痕視窗永遠回傳「沒錯誤」，所以測試裡有少了 manifest 的對照組。
+
 ## 資料格式（`B`，localStorage `mb-book`）
 
 ```

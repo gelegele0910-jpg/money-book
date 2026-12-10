@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#257de0">
 <title>記帳本</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="記帳本">
 <style>
 /* ================= 顏色（淺色／深色） ================= */
 :root{
@@ -870,8 +874,9 @@ $('#importFile').addEventListener('change', async e => {
 
 // 圖表提示：滑鼠移過或手指點一下
 const tip = $('#tip');
+let tipY = 0;
 function showTip(el, x, y) {
-  tip.textContent = el.dataset.tip; tip.style.display = 'block';
+  tip.textContent = el.dataset.tip; tip.style.display = 'block'; tipY = scrollY;
   const w = tip.offsetWidth, hh = tip.offsetHeight;
   tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, x - w / 2)) + 'px';
   tip.style.top = Math.max(6, y - hh - 12) + 'px';
@@ -884,7 +889,8 @@ document.addEventListener('pointerdown', e => {
   const el = e.target.closest && e.target.closest('[data-tip]');
   if (el) showTip(el, e.clientX, e.clientY); else tip.style.display = 'none';
 });
-addEventListener('scroll', () => { tip.style.display = 'none'; }, { passive: true });
+// 提示出現後畫面真的捲動了才收起來（點擊前的自動捲動、慣性滑動的尾巴晚到時不算）
+addEventListener('scroll', () => { if (Math.abs(scrollY - tipY) > 10) tip.style.display = 'none'; }, { passive: true });
 
 let resizeT = 0;
 addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (U.view === 'report') render(); }, 200); });
@@ -897,6 +903,8 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('storage', e => { if (e.key === 'mb-book') { B = mergeBook(B, loadJSON('mb-book') || {}); if (!U.sheet) render(); } });
 
 /* ================= 開始 ================= */
+// Android「安裝應用程式」與離線開啟需要 service worker（Apps Script 版的網址不能用）
+if ('serviceWorker' in navigator && isSecureContext && !HAS_GSR && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 applyTheme();
 render();
 if (canSync() && cfg.token) syncNow(); else drawSync();
