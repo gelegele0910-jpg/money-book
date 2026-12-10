@@ -1,9 +1,9 @@
 // 產生可愛風外觀的頁籤圖示與背景圖樣，寫進 index.html 標記之間：node tools/make-skins.js
-// 圖示原稿在 tools/skins/：icons.js（各主題）、lemon.js（檸檬）、hand.js（手繪筆觸）、patterns.js（背景）。
+// 圖示原稿在 tools/skins/：icons.js（各主題）、lemon.js（檸檬）、hand.js（手繪筆觸）、deco.js（背景與邊框裝飾）。
 // 改圖請改原稿再重新執行，不要直接改 index.html 裡產生的那一段。
 const fs = require('fs'), path = require('path');
 const { ICONS } = require('./skins/icons');
-const { PATTERNS } = require('./skins/patterns');
+const { css: DECO } = require('./skins/deco');
 const { handDrawn } = require('./skins/hand');
 
 const HAND = 3.4;                    // 手繪筆觸強度（使用者選的「中等」）
@@ -27,11 +27,11 @@ ORDER.forEach((t, ti) => {
   });
   pick[t] = uniq(handDrawn(ICONS[t].list, ti * 10 + 7, HAND), `p${t[0]}`);
 });
-return { tabs, pick, pat: Object.fromEntries(ORDER.map(t => [t, PATTERNS[t]])) };
+return { tabs, pick, deco: DECO.trim() };
 }
 module.exports = { build, ORDER, TABS };
 if (require.main === module) {
-const { tabs, pick } = build();
+const { tabs, pick, deco } = build();
 
 const file = path.join(__dirname, '..', 'index.html');
 let html = fs.readFileSync(file, 'utf8');
@@ -41,7 +41,7 @@ function put(begin, end, body) {
   html = html.slice(0, a + begin.length) + '\n' + body + '\n' + html.slice(b);
 }
 put('/* SKIN-PAT-BEGIN */', '/* SKIN-PAT-END */',
-  ORDER.map(t => `html[data-skin="${t}"]{ --pat:${PATTERNS[t]}; }`).join('\n'));
+  deco);
 put('/* SKIN-ART-BEGIN */', '/* SKIN-ART-END */',
   `const SKIN_TABS = ${JSON.stringify(tabs)};\nconst SKIN_PICK = ${JSON.stringify(pick)};`);
 fs.writeFileSync(file, html);

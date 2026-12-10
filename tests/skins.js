@@ -25,14 +25,26 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
   // K1 產生的圖示與背景和 tools/skins 原稿一致（改了原稿忘了重新產生會失敗）
   {
     const bad = [], want = build();
-    const got = await page.evaluate(() => ({ tabs: SKIN_TABS, pick: SKIN_PICK,
-      pat: Object.fromEntries(Object.keys(SKINS).map(k => { document.documentElement.dataset.skin = k; const v = getComputedStyle(document.documentElement).getPropertyValue('--pat').trim(); delete document.documentElement.dataset.skin; return [k, v]; })) }));
+    const got = await page.evaluate(() => ({ tabs: SKIN_TABS, pick: SKIN_PICK }));
     if (JSON.stringify(got.tabs) !== JSON.stringify(want.tabs)) bad.push('SKIN_TABS 和原稿不同：請執行 node tools/make-skins.js');
     if (JSON.stringify(got.pick) !== JSON.stringify(want.pick)) bad.push('SKIN_PICK 和原稿不同');
-    for (const t of ORDER) if (!got.pat[t] || !got.pat[t].startsWith('url(')) bad.push(t + ' 沒有背景圖樣');
+    const html = require('fs').readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const blk = html.slice(html.indexOf('/* SKIN-PAT-BEGIN */') + 20, html.indexOf('/* SKIN-PAT-END */')).trim();
+    if (blk !== want.deco) bad.push('背景與邊框裝飾和 tools/skins/deco.js 不同：請執行 node tools/make-skins.js');
+    // 每款都有自己的背景與卡片樣式（不是全部一樣）
+    const look = await page.evaluate(() => Object.keys(SKINS).map(k => {
+      const r = document.documentElement; r.dataset.skin = k; r.classList.add('cute');
+      const c = document.createElement('div'); c.className = 'card'; document.querySelector('#main').appendChild(c);
+      const cs = getComputedStyle(c), o = { k, bg: getComputedStyle(r).backgroundImage, card: [cs.borderStyle, cs.outlineStyle, cs.boxShadow, cs.borderTopColor].join('|') };
+      c.remove(); return o;
+    }));
+    await page.evaluate(() => { delete document.documentElement.dataset.skin; document.documentElement.classList.remove('cute'); });
+    for (const o of look) if (!/^url\(/.test(o.bg)) bad.push(o.k + ' 沒有背景圖樣');
+    if (new Set(look.map(o => o.bg)).size !== ORDER.length) bad.push('有兩款背景一樣');
+    if (new Set(look.map(o => o.card)).size !== ORDER.length) bad.push('有兩款卡片樣式一樣');
     const keys = await page.evaluate(() => Object.keys(SKINS));
     if (keys.join() !== ORDER.join()) bad.push('SKINS 順序：' + keys);
-    result('K1 圖案和原稿一致（6 款 × 5 頁籤＋背景）', bad);
+    result('K1 圖案和原稿一致（6 款 × 5 頁籤＋背景與邊框），每款背景與卡片都不同', bad);
   }
 
   // K2 每款文字顏色夠清楚（WCAG 4.5:1）

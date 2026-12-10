@@ -23,7 +23,7 @@ let fail = 0;
   const srv = await start();
   const browser = await chromium.launch();
   const bad = [];
-  for (const theme of ['light', 'dark', 'strawberry', 'lemon', 'starry']) for (const [w, hgt] of SIZES) {
+  for (const theme of ['light', 'dark', 'strawberry', 'mint', 'pudding', 'lavender', 'lemon', 'starry']) for (const [w, hgt] of SIZES) {
     const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, reducedMotion: 'reduce' });
     await ctx.addInitScript(theme => localStorage.setItem('mb-cfg', JSON.stringify({ theme })), theme);
     const page = await ctx.newPage(); const cute = !['light', 'dark'].includes(theme); await blockExternal(page, cute);
