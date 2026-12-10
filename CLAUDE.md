@@ -1,0 +1,44 @@
+# CLAUDE.md
+
+## 專案概述
+
+「記帳本」：個人記帳網頁 App（繁體中文介面），手機為主。純 HTML + CSS + 原生 JavaScript，沒有建置流程、沒有套件。
+
+- `index.html`：全部的樣式與程式（GitHub Pages 版；也可原樣貼成 Apps Script 的 `Index.html`）。
+- `config.js`：`window.MB_API`（Apps Script `/exec` 網址，可空白讓使用者在設定頁貼）。
+- `apps-script/Code.gs`：後端，資料存在 Google 試算表。
+- `tests/`：獨立 Node 腳本（只需要 Playwright），`node tests/run-all.js` 全部執行。
+
+## 資料格式（`B`，localStorage `mb-book`）
+
+```
+{ v:1, accounts:[{id,name,type,init,o,u,del?}], cats:[{id,kind:'out'|'in',ic,name,o,u,del?}],
+  tx:[{id,kind:'out'|'in'|'tr',d:'YYYY-MM-DD',amt,acc,cat?(收支),to?(轉帳),note,u,del?}],
+  budgets:[{id:'total'|'c:<分類id>',amt,u}] }
+```
+
+- 每筆都有 `id` 與修改時間 `u`（`nowU()`，一定遞增）。**修改一律經過 `put(k, rec)`**（蓋 `u`、存本機、排隊同步）。
+- 刪除是留下 `del:1` 的紀錄（交易只留 `{id,del,u}`；帳戶、分類保留整筆，舊交易才查得到名字）。不可直接從陣列移除，否則同步會被別台裝置加回來。
+- 預設帳戶與分類 `u:1`，任何修改都比它新；新裝置不會蓋掉別台改過的名字。
+- 金額存數字（四捨五入到小數 2 位，`r2()`），輸入可寫算式（`calcAmt()`，自己寫的解析器，不可用 `eval`）。
+- 其他設定在 `mb-cfg`（`api`、`token`、`theme`、`lastAcc`），只存在本機；`mb-dirty`＝有修改還沒同步成功。
+
+## 同步
+
+- `mergeBook(a,b)`：逐筆比 `u`，一樣時比 JSON 字串；交換律、結合律、冪等。**`index.html` 與 `Code.gs` 的 `/* MERGE-BEGIN */…/* MERGE-END */` 必須一字不差**（`merge-props.js` M1 檢查），改一邊就複製到另一邊。
+- 前端只呼叫 `saveBook(token, 整本JSON)`：後端合併、存檔、回傳合併結果，前端再跟這段時間本機的修改合併。防抖 1.5 秒、同時只送一個、失敗依 `SYNC_RETRY` 重試；通行碼錯不重試。
+- `keepalive` 只在頁面隱藏時用，且小於 60KB。
+- 後端：`API_FNS` 白名單（`hasOwnProperty`），所有對外函式第一個參數是通行碼（`checkToken_`，指令碼屬性 `TOKEN`，`setup()` 產生）。寫入包在 `withLock_()`；內容沒變不重寫。報表三張表由 `reportRows_()` 算（純函式，方便測），文字開頭 `= + - @` 加 `'`。
+- 修改 `Code.gs` 後提醒使用者在 Apps Script 部署「新版本」。
+
+## 介面
+
+- `render()` 依 `U.view` 呼叫 `VIEWS` 裡的 `vXxx()`，回傳 HTML 字串塞進 `#main`；彈出視窗 `U.sheet` → `SHEETS`，表單狀態在 `U.f`。
+- 事件委派：`data-act` → `ACT`；表單欄位 `data-f`（寫進 `U.f`）、`data-in`（搜尋、預算）、`data-cfg`（設定）。
+- 輸出 HTML 一律用 `h()` 跳脫。搜尋框在輸入法選字中（`isComposing`）不重畫。
+- 顏色只用 CSS 變數（`--ink`、`--card`、`--accent`、`--in`、`--out`、`--s1`/`--s2` 圖表系列、`--good`/`--warn`/`--crit` 預算狀態），淺色與深色（`html[data-theme]`）都要檢查。預算狀態一定搭配圖示與文字，不只靠顏色。
+- 字級寫成 `calc(Npx*var(--fz))`。最小支援 320 寬；新畫面加進 `tests/mobile.js` 的 `SCENES`。
+
+## 驗證
+
+改完一律 `node tests/run-all.js` 全部通過，並針對改到的功能用 Playwright 實際操作（一定要 `blockExternal(page)`，同步測試走 `sync.js` 的本機模擬後端）。等待用條件，不用固定延遲。做不到的（真的 Apps Script 部署）回報時寫「未驗證」。

@@ -1,0 +1,92 @@
+// 版面：每個畫面 × 多種螢幕寬度 × 深淺色，不能超出螢幕、文字不能被擠出來、不能被底部頁籤蓋住
+// 用法：node tests/mobile.js [--shots]（--shots 另存 320 寬截圖到 tests/output/）
+const { chromium } = require('playwright');
+const path = require('path');
+const { start, blockExternal } = require('./server');
+const SHOTS = process.argv.includes('--shots');
+const SIZES = [[320, 568], [360, 740], [375, 667], [414, 896], [820, 1180], [1024, 768], [1440, 900]];
+const SCENES = [
+  ['明細', p => p.click('[data-act="go"][data-v="list"]')],
+  ['報表', p => p.click('[data-act="go"][data-v="report"]')],
+  ['預算', p => p.click('[data-act="go"][data-v="budget"]')],
+  ['帳戶', p => p.click('[data-act="go"][data-v="accounts"]')],
+  ['設定', p => p.click('[data-act="go"][data-v="settings"]')],
+  ['記一筆', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); }],
+  ['轉帳', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); await p.click('[data-act="f-kind"][data-k="tr"]'); }],
+  ['修改紀錄', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.row'); await p.click('[data-act="tx-del"]'); }],
+  ['帳戶視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('.row'); }],
+  ['分類視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="cat-edit"]'); }]
+];
+
+let fail = 0;
+(async () => {
+  const srv = await start();
+  const browser = await chromium.launch();
+  const bad = [];
+  for (const theme of ['light', 'dark']) for (const [w, hgt] of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, reducedMotion: 'reduce' });
+    await ctx.addInitScript(theme => localStorage.setItem('mb-cfg', JSON.stringify({ theme })), theme);
+    const page = await ctx.newPage(); await blockExternal(page);
+    await page.goto(srv.url);
+    // 壓力資料：很長的名字與備註、很大的金額、很多分類
+    await page.evaluate(() => {
+      const d = dstr();
+      put('accounts', { id: 'a-long', name: '我的超級長名字的郵局儲蓄帳戶一號', type: 'bank', init: 987654321, o: 3 });
+      for (let i = 0; i < 6; i++) put('cats', { id: 'c-x' + i, kind: 'out', ic: '🧸', name: '很長的分類名稱十二字' + i, o: 20 + i });
+      put('tx', { id: 't1', kind: 'out', d, amt: 9876543.21, acc: 'a-long', cat: 'c-x0', note: '這是一段非常非常長的備註，用來測試會不會把版面撐破 abcdefghijklmnopqrstuvwxyz' });
+      put('tx', { id: 't2', kind: 'in', d, amt: 123456789, acc: 'a-cash', cat: 'c-salary' });
+      put('tx', { id: 't3', kind: 'tr', d, amt: 5000, acc: 'a-long', to: 'a-cash' });
+      put('budgets', { id: 'total', amt: 1000 }); put('budgets', { id: 'c:c-x0', amt: 500 });
+      render();
+    });
+    for (const [name, go] of SCENES) {
+      await go(page);
+      await page.waitForFunction(() => document.querySelector('#main').children.length);
+      const tag = `${name} ${w}×${hgt} ${theme}`;
+      const issues = await page.evaluate(() => {
+        const out = [], W = innerWidth;
+        if (document.documentElement.scrollWidth > W) out.push('水平捲動 ' + (document.documentElement.scrollWidth - W) + 'px');
+        const sheet = document.querySelector('#sheet.on .pn');
+        const root = sheet || document.querySelector('#main');
+        // 看得到的範圍：被 overflow 不是 visible 的祖先裁掉的部分不算（例如「…」省略的文字、可以左右捲的表格）
+        const shown = el => {
+          const r = el.getBoundingClientRect(); let L = r.left, R = r.right;
+          for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+            if (getComputedStyle(a).overflowX !== 'visible') { const q = a.getBoundingClientRect(); L = Math.max(L, q.left); R = Math.min(R, q.right); }
+          }
+          return { left: L, right: R };
+        };
+        for (const el of root.querySelectorAll('*')) {
+          if (!el.getBoundingClientRect().width || !el.checkVisibility({ visibilityProperty: true })) continue;
+          const r = shown(el);
+          if (r.right > W + 0.5 || r.left < -0.5) { out.push(`超出螢幕：${el.tagName}.${el.className} ${Math.round(r.left)}~${Math.round(r.right)}`); break; }
+        }
+        for (const el of root.querySelectorAll('.tile .v, .row .amt, .btn, .chip, .seg button, .cbar .v, h2, .mon b')) {
+          if (el.scrollWidth > el.clientWidth + 1) out.push(`文字被擠出：${el.className || el.tagName}「${el.textContent.slice(0, 15)}」`);
+          const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
+          if ((el.matches('.btn, .chip, .row .amt, .seg button')) && el.getBoundingClientRect().height > lh * 2.6 + 24) out.push(`被擠成很多行：${el.textContent.slice(0, 15)}`);
+        }
+        if (sheet) {
+          const r = sheet.getBoundingClientRect();
+          if (r.top < 0 || r.bottom > innerHeight + 0.5) out.push('彈出視窗跑出螢幕');
+        } else {
+          // 捲到底，最後的內容不能被底部頁籤或「記一筆」按鈕蓋住
+          scrollTo(0, document.documentElement.scrollHeight);
+          const last = [...document.querySelector('#main').querySelectorAll('*')].filter(e => e.getBoundingClientRect().height && e.checkVisibility()).pop();
+          const tabs = document.querySelector('#tabs').getBoundingClientRect().top;
+          if (last && last.getBoundingClientRect().bottom > tabs + 0.5) out.push('最後的內容被底部頁籤蓋住');
+          scrollTo(0, 0);
+        }
+        return out;
+      });
+      issues.forEach(i => bad.push(`${tag}：${i}`));
+      if (SHOTS && w === 320) await page.screenshot({ path: path.join(__dirname, 'output', `m320-${theme}-${name}.png`) });
+      if (await page.$('#sheet.on')) await page.click('#sheet .btn[data-act="close"]');
+    }
+    await ctx.close();
+  }
+  if (bad.length) fail++;
+  console.log((bad.length ? 'FAIL ' : 'PASS ') + `L1 ${SCENES.length} 個畫面 × ${SIZES.length} 種尺寸 × 深淺色` + (bad.length ? '\n   ' + bad.slice(0, 20).join('\n   ') : ''));
+  await browser.close(); srv.close();
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });
