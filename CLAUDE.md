@@ -42,8 +42,15 @@
 - `render()` 依 `U.view` 呼叫 `VIEWS` 裡的 `vXxx()`，回傳 HTML 字串塞進 `#main`；彈出視窗 `U.sheet` → `SHEETS`，表單狀態在 `U.f`。
 - 事件委派：`data-act` → `ACT`；表單欄位 `data-f`（寫進 `U.f`）、`data-in`（搜尋、預算）、`data-cfg`（設定）。
 - 輸出 HTML 一律用 `h()` 跳脫。搜尋框在輸入法選字中（`isComposing`）不重畫。
-- 顏色只用 CSS 變數（`--ink`、`--card`、`--accent`、`--in`、`--out`、`--s1`/`--s2` 圖表系列、`--good`/`--warn`/`--crit` 預算狀態），淺色與深色（`html[data-theme]`）都要檢查。預算狀態一定搭配圖示與文字，不只靠顏色。
+- 顏色只用 CSS 變數（`--ink`、`--card`、`--accent`、`--in`、`--out`、`--s1`/`--s2` 圖表系列、`--good`/`--warn`/`--crit` 預算狀態），淺色與深色（`html[data-theme]`）與可愛風（至少檸檬與星星夜）都要檢查。預算狀態一定搭配圖示與文字，不只靠顏色。
 - 字級寫成 `calc(Npx*var(--fz))`。最小支援 320 寬；新畫面加進 `tests/mobile.js` 的 `SCENES`。
+
+## 外觀（可愛風 6 款）
+
+- `cfg.theme` 是 `auto`／`light`／`dark` 或可愛風代號（`SKINS`：strawberry 草莓牛奶、mint 薄荷蘇打、pudding 奶茶布丁、lavender 薰衣草、lemon 檸檬汽水、starry 星星夜，星星夜是深色）。`applyTheme()` 設 `html[data-theme]`、`html[data-skin]` 與 `html.cute`，並更新 `theme-color`。判斷代號一律用 `skinOf()`（`hasOwnProperty`，`constructor` 之類的舊值不會被當成外觀）。
+- 可愛風：每款的 CSS 變數在 `html[data-skin=…]`；強調色寫在文字上用 `--acc-t`（檸檬的 `--accent` 是淺黃，不能當字色）。粉圓體 Huninn 只有選到可愛風才從 Google Fonts 下載（`#font-huninn`）。
+- 頁籤圖示（`SKIN_TABS`、設定頁的 `SKIN_PICK`）與背景圖樣（`--pat`）由 `node tools/make-skins.js` 產生，寫在 index.html 的 `SKIN-ART-*`／`SKIN-PAT-*` 標記之間，**不要手改**。原稿在 `tools/skins/`：平面可愛風（沒有外框、粉彩色塊、黑眼睛白反光、粉紅腮紅），臉包在 `<g class="fc">`；`hand.js` 的手繪筆觸（強度 `HAND = 3.4`）只套在輪廓，臉不抖。圖示裡的 id 會自動加前綴避免重複。
+- `tests/skins.js` 檢查：產生的圖案和原稿一致、6 款文字與按鈕對比 ≥ 4.5、逐一套用與保留、id 不重複。新增外觀要加 `SKINS`、CSS 變數、`tools/skins/` 的 5 個圖示與背景，再重新產生。
 
 ## 驗證
 

@@ -20,8 +20,9 @@ function start() {
 }
 
 /** 擋掉所有對外請求（Apps Script、Google Fonts），避免測試資料寫進正式試算表 */
-async function blockExternal(page) {
-  await page.route(/script\.google\.com|script\.googleusercontent\.com|fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+// allowFonts：讓 Google Fonts 照常下載（檢查可愛風粉圓體的真實版面用）；Apps Script 一律擋掉
+async function blockExternal(page, allowFonts) {
+  await page.route(allowFonts ? /script\.google\.com|script\.googleusercontent\.com/ : /script\.google\.com|script\.googleusercontent\.com|fonts\.(googleapis|gstatic)\.com/, r => r.abort());
 }
 
 /** 固定種子的亂數，讓測試可以重現 */

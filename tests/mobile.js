@@ -1,4 +1,4 @@
-// 版面：每個畫面 × 多種螢幕寬度 × 深淺色，不能超出螢幕、文字不能被擠出來、不能被底部頁籤蓋住
+// 版面：每個畫面 × 多種螢幕寬度 × 深淺色與可愛風，不能超出螢幕、文字不能被擠出來、不能被底部頁籤蓋住
 // 用法：node tests/mobile.js [--shots]（--shots 另存 320 寬截圖到 tests/output/）
 const { chromium } = require('playwright');
 const path = require('path');
@@ -23,11 +23,12 @@ let fail = 0;
   const srv = await start();
   const browser = await chromium.launch();
   const bad = [];
-  for (const theme of ['light', 'dark']) for (const [w, hgt] of SIZES) {
+  for (const theme of ['light', 'dark', 'strawberry', 'lemon', 'starry']) for (const [w, hgt] of SIZES) {
     const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, reducedMotion: 'reduce' });
     await ctx.addInitScript(theme => localStorage.setItem('mb-cfg', JSON.stringify({ theme })), theme);
-    const page = await ctx.newPage(); await blockExternal(page);
+    const page = await ctx.newPage(); const cute = !['light', 'dark'].includes(theme); await blockExternal(page, cute);
     await page.goto(srv.url);
+    if (cute && !(await page.waitForFunction(() => document.fonts.check('16px Huninn', '記帳'), null, { timeout: 15000 }).catch(() => null))) console.log(`  注意：${theme} ${w} 寬沒有載入粉圓體，用系統字型檢查`);
     // 壓力資料：很長的名字與備註、很大的金額、很多分類
     await page.evaluate(() => {
       const d = dstr();
@@ -86,7 +87,7 @@ let fail = 0;
     await ctx.close();
   }
   if (bad.length) fail++;
-  console.log((bad.length ? 'FAIL ' : 'PASS ') + `L1 ${SCENES.length} 個畫面 × ${SIZES.length} 種尺寸 × 深淺色` + (bad.length ? '\n   ' + bad.slice(0, 20).join('\n   ') : ''));
+  console.log((bad.length ? 'FAIL ' : 'PASS ') + `L1 ${SCENES.length} 個畫面 × ${SIZES.length} 種尺寸 × 深淺色與可愛風` + (bad.length ? '\n   ' + bad.slice(0, 20).join('\n   ') : ''));
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

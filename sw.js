@@ -1,7 +1,7 @@
 // 記帳本的 service worker：讓 Android 可以「安裝應用程式」，也讓沒有網路時打得開。
 // 網頁本身（同一個網站的檔案）一律先從網路拿最新版，拿到就順便存一份；沒有網路才用存下來的那份。
 // 雲端同步（script.google.com）是別的網站，完全不經過這裡。
-const CACHE = 'mb-v1';
+const CACHE = 'mb-v2';
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
