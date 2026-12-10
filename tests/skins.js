@@ -82,7 +82,8 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
           faceIn: svgs.filter(s => s.querySelector('g[filter] .fc')).length,
           dup, on: document.querySelector('.skin.on')?.dataset.k, pressed: document.querySelector('.skin[aria-pressed="true"]')?.dataset.k,
           meta: document.querySelector('meta[name="theme-color"]').content,
-          pat: getComputedStyle(document.body).backgroundImage, font: getComputedStyle(document.body).fontFamily,
+          pat: getComputedStyle(document.documentElement).backgroundImage,
+          bodyBg: getComputedStyle(document.body).backgroundColor, short: document.body.getBoundingClientRect().height, font: getComputedStyle(document.body).fontFamily,
           link: !!document.querySelector('#font-huninn'),
         };
       });
@@ -98,6 +99,7 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
       if (st.on !== k || st.pressed !== k) bad.push(k + ' 選擇框沒標示');
       if (st.meta !== want.bg) bad.push(k + ' theme-color ' + st.meta);
       if (!/^url\(/.test(st.pat)) bad.push(k + ' 沒有背景圖樣');
+      if (st.bodyBg !== 'rgba(0, 0, 0, 0)') bad.push(k + ' body 有底色，會蓋住背景圖樣：' + st.bodyBg);
       if (!/Huninn/.test(st.font)) bad.push(k + ' 字型 ' + st.font);
       if (!st.link) bad.push(k + ' 沒有載入粉圓體');
     }
@@ -127,7 +129,7 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     for (const [k, th] of [['light', 'light'], ['dark', 'dark']]) {
       await page.click(`.seg [data-act="theme"][data-k="${k}"]`);
       const st = await page.evaluate(() => ({ skin: document.documentElement.dataset.skin, cute: document.documentElement.classList.contains('cute'),
-        theme: document.documentElement.dataset.theme, svg: document.querySelectorAll('#tabs svg').length, pat: getComputedStyle(document.body).backgroundImage }));
+        theme: document.documentElement.dataset.theme, svg: document.querySelectorAll('#tabs svg').length, pat: getComputedStyle(document.documentElement).backgroundImage }));
       if (st.skin || st.cute) bad.push(k + ' 還留著可愛風');
       if (st.theme !== th) bad.push(k + ' data-theme=' + st.theme);
       if (st.svg) bad.push(k + ' 頁籤還是主題圖示');
@@ -138,6 +140,32 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     await page.reload(); await page.waitForSelector('#tabs button');
     if (await page.evaluate(() => document.documentElement.classList.contains('cute') || document.querySelectorAll('#tabs svg').length)) bad.push('亂掉的 theme 變成可愛風');
     result('K6 換回淺色／深色、亂掉的設定值不會壞', bad);
+  }
+
+  // K8 Android 手機、內容不到一頁：畫面下半部也要有背景圖樣（之前只畫到內容結束的地方）
+  {
+    const bad = [];
+    const { devices } = require('playwright');
+    for (const k of ORDER) {
+      const c2 = await browser.newContext({ ...devices['Pixel 7'] });
+      await c2.addInitScript(k => localStorage.setItem('mb-cfg', JSON.stringify({ theme: k })), k);
+      const p2 = await c2.newPage(); await blockExternal(p2); await p2.goto(srv.url); await p2.waitForSelector('.empty');
+      const vh = await p2.evaluate(() => innerHeight), tabTop = await p2.evaluate(() => document.querySelector('#tabs').getBoundingClientRect().top);
+      const bodyH = await p2.evaluate(() => document.body.getBoundingClientRect().bottom);
+      if (bodyH > tabTop - 160) { bad.push(k + ' 測試資料不夠短，量不到'); await c2.close(); continue; }
+      // 內容下面、頁籤上面的空白區：有圖樣就不會整片同一色
+      const img = await p2.screenshot({ clip: { x: 0, y: Math.round(bodyH + 10), width: 400, height: Math.round(Math.min(140, tabTop - bodyH - 20)) } });
+      const colors = await p2.evaluate(async b64 => {
+        const im = new Image(); im.src = 'data:image/png;base64,' + b64; await im.decode();
+        const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+        const d = x.getImageData(0, 0, im.width, im.height).data, set = new Set();
+        for (let i = 0; i < d.length; i += 4) set.add(d[i] >> 3 << 10 | d[i + 1] >> 3 << 5 | d[i + 2] >> 3);
+        return set.size;
+      }, img.toString('base64'));
+      if (colors < 3) bad.push(`${k} 內容下面的空白沒有背景圖樣（${colors} 種顏色）`);
+      await c2.close();
+    }
+    result('K8 手機上內容不到一頁時，背景圖樣也鋪滿整個畫面', bad);
   }
 
   result('K7 沒有錯誤訊息', errors);

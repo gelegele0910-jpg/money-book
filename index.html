@@ -171,8 +171,9 @@ code{ background:var(--soft); padding:1px 5px; border-radius:6px; overflow-wrap:
 /* ================= 可愛風外觀（6 款） ================= */
 /* 可愛風共用 */
 html.cute{ --r:22px; }
-html.cute body{ font-family:"Huninn","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;
-  background-image:var(--pat); background-attachment:fixed; }
+html.cute body{ font-family:"Huninn","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; background:transparent; }
+/* 背景圖樣畫在 html 上（會鋪滿整個畫面）；畫在 body 上時，內容不到一頁的下半部會只剩底色 */
+html.cute{ background-color:var(--bg); background-image:var(--pat); }
 html.cute #top{ background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
 html.cute input.txt:focus, html.cute select.txt:focus{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--soft); }
 html.cute #top h1::after{ content:var(--deco); margin-left:6px; }
