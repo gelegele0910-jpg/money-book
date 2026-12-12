@@ -644,30 +644,35 @@ function runRecurring() {
 }
 /** 這個月還可以花多少：收入（已入帳＋還沒入帳的固定收入）－固定支出（已扣＋還沒扣）－其他已經花掉的。
  *  還沒到的固定收支＝這個月該記、但還沒有那筆紀錄的（被使用者刪掉的那個月不算）；轉帳不算 */
+const isInvAcc = id => ((findRec('accounts', id) || {}).type === 'invest');
+/** 轉帳對「可以花的錢」的影響：轉進投資帳戶＝這筆錢不能花（+），從投資帳戶轉出來＝可以花（-），其他轉帳 0 */
+const invFlow = t => t.kind === 'tr' ? (isInvAcc(t.to) && !isInvAcc(t.acc) ? +t.amt : isInvAcc(t.acc) && !isInvAcc(t.to) ? -t.amt : 0) : 0;
 function safeSpend(m = mOf(dstr())) {
-  const r = { inGot: 0, inSoon: 0, fixGot: 0, fixSoon: 0, other: 0, soon: [] };
+  const r = { inGot: 0, inSoon: 0, fixGot: 0, fixSoon: 0, invGot: 0, invSoon: 0, other: 0, soon: [] };
   for (const t of monthTx(m)) {
     if (t.adj === 'inv') continue;
+    if (t.kind === 'tr') { r.invGot += invFlow(t); continue; }
     if (t.kind === 'in') r.inGot += +t.amt;
     else if (t.kind === 'out') { if (t.rec) r.fixGot += +t.amt; else r.other += +t.amt; }
   }
   for (const x of recs()) {
-    if (x.kind === 'tr' || !/^\d{4}-\d{2}$/.test(x.from || '') || m < x.from || (recEnd(x) && m > recEnd(x)) || findRec('tx', `r-${x.id}-${m}`)) continue;
+    if ((x.kind === 'tr' && !invFlow(x)) || !/^\d{4}-\d{2}$/.test(x.from || '') || m < x.from || (recEnd(x) && m > recEnd(x)) || findRec('tx', `r-${x.id}-${m}`)) continue;
     const it = { name: x.name, amt: +x.amt, d: recDate(x, m), kind: x.kind === 'in' ? 'in' : 'out' };
-    if (it.kind === 'in') r.inSoon += it.amt; else r.fixSoon += it.amt;
+    if (x.kind === 'tr') { const v = invFlow(x); r.invSoon += v; it.kind = v > 0 ? 'out' : 'in'; it.inv = 1; }
+    else if (it.kind === 'in') r.inSoon += it.amt; else r.fixSoon += it.amt;
     r.soon.push(it);
   }
   r.soon.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
-  for (const k of ['inGot', 'inSoon', 'fixGot', 'fixSoon', 'other']) r[k] = r2(r[k]);
-  r.income = r2(r.inGot + r.inSoon); r.fixed = r2(r.fixGot + r.fixSoon);
-  r.left = r2(r.income - r.fixed - r.other);
+  for (const k of ['inGot', 'inSoon', 'fixGot', 'fixSoon', 'invGot', 'invSoon', 'other']) r[k] = r2(r[k]);
+  r.income = r2(r.inGot + r.inSoon); r.fixed = r2(r.fixGot + r.fixSoon); r.inv = r2(r.invGot + r.invSoon);
+  r.left = r2(r.income - r.fixed - r.inv - r.other);
   const today = new Date(), days = m === mOf(dstr()) ? dim(m) - today.getDate() + 1 : 0;
   r.days = days; r.perDay = days > 0 && r.left > 0 ? Math.floor(r.left / days) : 0;
   return r;
 }
 function spendCard() {
   const s = safeSpend();
-  if (!s.income && !s.fixed && !s.other) return '';
+  if (!s.income && !s.fixed && !s.other && !s.inv) return '';
   const head = !s.income
     ? `<div class="spend-v">還不知道</div><p class="muted">記下這個月的收入，或在「設定 → 每月固定收支」加上薪水，就能算出還可以花多少。</p>`
     : s.left >= 0
@@ -677,9 +682,10 @@ function spendCard() {
   return `<div class="card spend"><h2>💰 這個月還可以花</h2>${head}<details class="help"><summary class="muted">怎麼算的？</summary>` +
     line(`收入<small>已入帳 ${money(s.inGot)}＋還沒入帳的固定收入 ${money(s.inSoon)}</small>`, s.income, '', 'in') +
     line(`固定支出<small>已經扣 ${money(s.fixGot)}＋還沒扣 ${money(s.fixSoon)}</small>`, s.fixed, '－', 'out') +
+    (s.inv ? line(`轉去投資<small>已轉 ${money(s.invGot)}＋還沒轉 ${money(s.invSoon)}</small>`, Math.abs(s.inv), s.inv < 0 ? '＋' : '－', s.inv < 0 ? 'in' : 'out') : '') +
     line('其他已經花掉的', s.other, '－', 'out') +
     line('<b>還可以花</b>', Math.abs(s.left), s.left < 0 ? '－' : '＝', s.left < 0 ? 'out' : 'in') +
-    (s.soon.length ? `<h3>這個月還沒到的固定收支</h3>` + s.soon.map(x => line(`${h(x.name)}<small>${md(x.d)}</small>`, x.amt, x.kind === 'in' ? '＋' : '－', x.kind)).join('') : '') +
+    (s.soon.length ? `<h3>這個月還沒到的固定收支</h3>` + s.soon.map(x => line(`${x.inv ? '📈 ' : ''}${h(x.name)}<small>${md(x.d)}</small>`, x.amt, x.kind === 'in' ? '＋' : '－', x.kind)).join('') : '') +
     `</details></div>`;
 }
 const isFresh = () => !cfg.guided && !allTx().length;
