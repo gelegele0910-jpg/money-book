@@ -407,6 +407,81 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H9 對帳：補記差額（銀行、現金、信用卡、投資損益不算進還可以花）、剛好、看不懂、跳脫', bad);
   }
 
+  // H10 固定轉帳＋金額會變動：每月自動轉到投資帳戶、本本問金額對不對（改金額／對，沒錯）、轉帳不算進還可以花、改自動紀錄保留 🔁
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 3));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => { put('accounts', { id: 'a-inv', name: '永豐定期定額', type: 'invest', init: 0, o: 3 }); render(); });
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click('[data-act="rec-new"]');
+    await page.click('[data-act="i-kind"][data-k="tr"]');
+    if (await page.$('#sheet [data-act="f-cat"]')) bad.push('轉帳不該有分類');
+    await page.fill('#i-name', '定期定額');
+    await page.fill('#i-amt', '5000');
+    await page.selectOption('#i-acc', 'a-bank');
+    await page.selectOption('#i-to', 'a-bank');   // 選成一樣 → 自動換掉另一邊
+    if (await page.$eval('#i-acc', e => e.value) === await page.$eval('#i-to', e => e.value)) bad.push('從和到可以一樣');
+    await page.selectOption('#i-to', 'a-inv');
+    await page.selectOption('#i-acc', 'a-bank');
+    if (await page.$eval('#i-to', e => e.value) !== 'a-inv') bad.push('到 被改掉了');
+    if (await page.$eval('#i-acc', e => e.value) !== 'a-bank') bad.push('從 不是銀行：' + await page.$eval('#i-acc', e => e.value));
+    await page.selectOption('#i-day', '6');
+    await page.click('[data-act="i-vary"][data-k="1"]');
+    if (!/本本會問你實際金額/.test(await page.textContent('#i-sum'))) bad.push('說明沒寫會問金額');
+    await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    let b = await book(page), r = b.rec.find(x => x.name === '定期定額');
+    if (!r || r.kind !== 'tr' || r.to !== 'a-inv' || r.acc !== 'a-bank' || r.vary !== 1 || r.cat) bad.push('存的固定轉帳：' + JSON.stringify(r));
+    if (!/永豐定期定額/.test(await page.textContent('.card:has([data-act="rec-new"])'))) bad.push('設定頁沒寫轉到哪');
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.soon.length || ss.fixSoon) bad.push('還沒到的轉帳被算進還可以花：' + JSON.stringify(ss.soon));
+    // 1/6：自動記好，本本問金額
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 6)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page); let t = b.tx.find(x => x.rec === r.id);
+    if (!t || t.kind !== 'tr' || t.to !== 'a-inv' || t.amt !== 5000 || t.vary !== 1 || t.cat) bad.push('自動記的轉帳：' + JSON.stringify(t));
+    let bb = await bub(page);
+    if (!/定期定額 \$5,000（1\/6）的金額對嗎/.test(bb)) bad.push('本本沒問金額：' + bb);
+    if (!/❓待確認/.test(await page.textContent('.list'))) bad.push('明細沒有待確認');
+    ss = await page.evaluate(() => safeSpend());
+    if (ss.fixGot || ss.other) bad.push('轉帳被算成花費');
+    // 改金額：實際扣 5003
+    await page.click('.hb [data-act="tx-edit"]');
+    await page.fill('#f-amt', '5003'); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    b = await book(page); t = b.tx.find(x => x.id === t.id);
+    if (t.vary || t.rec !== r.id || t.amt !== 5003) bad.push('改金額後：' + JSON.stringify(t));
+    const bal = await page.evaluate(() => balances());
+    if (bal['a-inv'] !== 5003 || bal['a-bank'] !== -5003) bad.push('餘額：' + JSON.stringify(bal));
+    if (/金額對嗎/.test(await bub(page))) bad.push('改完還在問');
+    // 2/6：再問一次，按「對，沒錯」
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 6)); await page.reload(); await page.waitForSelector('.hb');
+    if (!/\$5,000（2\/6）的金額對嗎/.test(await bub(page))) bad.push('2 月沒問：' + await bub(page));
+    await page.click('[data-act="vary-ok"]'); await toastHas(page, '確認了');
+    b = await book(page); t = b.tx.find(x => x.id === `r-${r.id}-2027-02`);
+    if (!t || t.vary || t.amt !== 5000 || t.rec !== r.id) bad.push('確認後：' + JSON.stringify(t));
+    if (/金額對嗎/.test(await bub(page))) bad.push('確認完還在問');
+    // 幾個月沒打開：一次補記，一筆一筆問（舊的先問）
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 4, 7)); await page.reload(); await page.waitForSelector('.hb');
+    bb = await bub(page);
+    if (!/\$5,000（3\/6）的金額對嗎/.test(bb) || !/還有 1 筆要確認/.test(bb)) bad.push('多筆待確認：' + bb);
+    // 改成每個月一樣：之後不再問
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click(`[data-act="rec-edit"][data-id="${r.id}"]`);
+    if (!(await page.$('[data-act="i-kind"][data-k="tr"].on'))) bad.push('修改時沒有選轉帳');
+    await page.click('[data-act="i-vary"][data-k=""]'); await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    b = await book(page);
+    if (b.rec.find(x => x.id === r.id).vary) bad.push('改成每月一樣後還有 vary');
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 5, 6)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page); t = b.tx.find(x => x.id === `r-${r.id}-2027-05`);
+    if (!t || t.vary) bad.push('5 月不該再問：' + JSON.stringify(t));
+    // 一般固定支出：改金額後保留 🔁（之前改了會變成一般紀錄）
+    await page.evaluate(() => { put('rec', { id: 'rent', name: '房租', kind: 'out', amt: 100, acc: 'a-cash', cat: 'c-home', day: 1, from: '2027-05', o: 2 }); runRecurring(); render(); });
+    await page.evaluate(() => openSheet('tx', txForm(findRec('tx', 'r-rent-2027-05'))));
+    await page.fill('#f-amt', '120'); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    t = (await book(page)).tx.find(x => x.id === 'r-rent-2027-05');
+    if (t.rec !== 'rent' || t.amt !== 120 || t.vary) bad.push('改房租後：' + JSON.stringify(t));
+    await ctx.close();
+    result('H10 固定轉帳與金額會變動：自動轉到投資帳戶、本本問金額（改金額／對，沒錯）、不算進還可以花、改自動紀錄保留 🔁', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);

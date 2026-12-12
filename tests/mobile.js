@@ -21,6 +21,8 @@ const SCENES = [
   ['快速按鈕視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="qk-edit"]'); }],
   ['固定收支視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="rec-edit"]'); }],
   ['對帳視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('.row'); await p.click('#sheet [data-act="acc-recon"]'); await p.fill('#r-act', '12345678'); }],
+  ['固定轉帳視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="rec-new"]'); await p.click('[data-act="i-kind"][data-k="tr"]'); await p.click('[data-act="i-vary"][data-k="1"]'); }],
+  ['本本問金額', async p => { await p.evaluate(() => { put('tx', { id: 'vary-x', kind: 'tr', d: dstr(), amt: 5000, acc: 'a-bank', to: 'a-cash', note: '永豐銀行定期定額投資扣款', rec: 'x', vary: 1 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); }],
   ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
 ];
 
