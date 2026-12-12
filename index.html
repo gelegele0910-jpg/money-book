@@ -298,7 +298,7 @@ html[data-skin="starry"] #tabs{ background:#22204a; border-top:1.5px solid rgba(
 .balq label{ min-width:0; overflow-wrap:anywhere; } .balq small{ display:block; color:var(--ink2); font-size:calc(12px*var(--fz)); }
 /* 這個月還可以花 */
 .spend-v{ font-size:clamp(22px, 8vw, calc(30px*var(--fz))); font-weight:800; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.spend p{ margin:2px 0 6px; } .spend .setrow .nm{ white-space:normal; overflow-wrap:anywhere; } .spend .setrow .nm small{ display:block; color:var(--ink2); font-size:calc(12px*var(--fz)); }
+.spend p{ margin:2px 0 6px; } :is(.spend, .bill) .setrow .nm{ white-space:normal; overflow-wrap:anywhere; } :is(.spend, .bill) .setrow .nm small{ display:block; color:var(--ink2); font-size:calc(12px*var(--fz)); }
 .spend .setrow > span:last-child{ font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
 /* 設定頁的外觀選擇 */
 .skins{ display:grid; grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:8px; margin-bottom:10px; }
@@ -754,7 +754,7 @@ function cardPrepCard() {
   const list = cardBills().filter(x => x.b.amt > 0);
   if (!list.length) return '';
   const bal = balances();
-  return `<div class="card"><h2>💳 卡費準備好了嗎？</h2>` + list.map(({ a, b }) => {
+  return `<div class="card bill"><h2>💳 卡費準備好了嗎？</h2>` + list.map(({ a, b }) => {
     const p = payAcc(a), have = p ? bal[p.id] || 0 : 0, after = r2(have - b.amt);
     return `<div class="setrow"><span class="nm">${h(a.name)}<small>${md(b.due)} 要繳 · ${billWhen(b)}</small></span><span class="out">${money(b.amt)}</span></div>` +
       (p ? `<p class="muted">${h(p.name)} 現在 ${money(have)}，${after >= 0 ? `繳完還剩 <b>${money(after)}</b>` : `<b class="out">不夠繳，還差 ${money(-after)}</b>`}</p>` : '') +
