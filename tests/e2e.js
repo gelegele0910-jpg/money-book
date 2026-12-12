@@ -247,6 +247,23 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     await act('go', '[data-v="settings"]'); await act('theme', '[data-k="auto"]');
     result('E9 備份、匯入合併、CSV、深色', bad);
   }
+  // E12 設定頁：雲端同步在最下面；點右上角的同步狀態（還沒設定）會捲到那裡並把游標放進要填的欄位
+  {
+    const bad = [];
+    await act('go', '[data-v="list"]');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const last = await page.evaluate(() => { U.view = 'settings'; render(); const c = [...document.querySelectorAll('#main .card')]; return c[c.length - 1].id; });
+    if (last !== 'syncCard') bad.push('最後一張卡片是 ' + last);
+    await act('go', '[data-v="list"]');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('#sync');
+    await page.waitForFunction(() => U.view === 'settings');
+    const r = await page.evaluate(() => ({ top: document.querySelector('#syncCard').getBoundingClientRect().top, h: innerHeight, f: document.activeElement && document.activeElement.id }));
+    if (!(r.top >= 0 && r.top < r.h / 2)) bad.push('沒有捲到雲端同步：top=' + r.top);
+    if (!/^s-(api|token)$/.test(r.f || '')) bad.push('游標不在要填的欄位：' + r.f);
+    result('E12 雲端同步放在設定頁最下面，點同步狀態會捲過去', bad);
+  }
+
   // E10 隨機點擊不當機
   {
     const bad = [];

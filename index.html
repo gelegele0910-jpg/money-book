@@ -947,18 +947,7 @@ function vSettings() {
       : SY.st === 'busy' ? '同步中…' : SY.msg || '尚未同步';
   const catList = kind => cats(kind).map(c => `<div class="setrow"><span class="nm">${h(c.ic || '')} ${h(c.name)}</span>` +
     `<button class="btn" data-act="cat-edit" data-id="${h(c.id)}">修改</button></div>`).join('');
-  return `<div class="card"><h2>☁︎ 雲端同步（Google 試算表）</h2><p class="muted">${h(syncTxt)}</p>` +
-    (HAS_GSR ? '' : `<label class="f" for="s-api">Apps Script 網址（/exec 結尾）</label>` +
-      `<input class="txt" id="s-api" data-cfg="api" value="${h(cfg.api)}" placeholder="${h(window.MB_API || 'https://script.google.com/macros/s/…/exec')}" autocomplete="off">`) +
-    `<label class="f" for="s-token">通行碼</label><input class="txt" id="s-token" data-cfg="token" type="password" value="${h(cfg.token)}" autocomplete="off" placeholder="執行 setup() 後在執行記錄看到的那串">` +
-    `<div class="btns"><button class="btn pri" data-act="sync-now">儲存並立即同步</button></div>` +
-    `<details class="help"><summary class="muted">怎麼設定？</summary><ol>` +
-    `<li>到 <b>script.google.com</b> 建立新專案，把 repo 裡 <code>apps-script/Code.gs</code> 的內容貼上。</li>` +
-    `<li>上方選 <code>setup</code> 按「執行」，允許權限；「執行記錄」會出現試算表網址和<b>通行碼</b>。</li>` +
-    `<li>「部署 → 新增部署作業 → 網頁應用程式」，執行身分選「我」，誰可以存取選「<b>任何人</b>」。</li>` +
-    `<li>把部署後的網址（/exec 結尾）和通行碼貼到上面。每台裝置都要輸入一次。</li></ol></details></div>` +
-
-    `<div class="card"><h2>📘 小幫手本本</h2><div class="hb" style="margin:0"><div class="who">${buddy('smile')}</div><div class="bub">` +
+  return `<div class="card"><h2>📘 小幫手本本</h2><div class="hb" style="margin:0"><div class="who">${buddy('smile')}</div><div class="bub">` +
     `有新的錢包、或想重新設定每個錢包現在有多少錢，可以再叫我一次！<div class="qk"><button class="mini" data-act="guide">請本本幫我設定錢包</button></div></div></div></div>` +
 
     `<div class="card"><h2>快速記帳按鈕</h2><p class="muted">明細頁上面的按鈕，點一下就記好一筆。</p>` +
@@ -985,7 +974,18 @@ function vSettings() {
 
     `<div class="card"><h2>備份與匯出</h2><p class="muted">共 ${allTx().length} 筆紀錄。匯入備份會和現在的資料合併，不會刪掉現有紀錄。</p>` +
     `<div class="btns"><button class="btn" data-act="export-json">下載備份</button><button class="btn" data-act="import-json">匯入備份</button>` +
-    `<button class="btn" data-act="export-csv">匯出 CSV（Excel）</button></div></div>`;
+    `<button class="btn" data-act="export-csv">匯出 CSV（Excel）</button></div></div>` +
+
+    `<div class="card" id="syncCard"><h2>☁︎ 雲端同步（Google 試算表）</h2><p class="muted">${h(syncTxt)}</p>` +
+    (HAS_GSR ? '' : `<label class="f" for="s-api">Apps Script 網址（/exec 結尾）</label>` +
+      `<input class="txt" id="s-api" data-cfg="api" value="${h(cfg.api)}" placeholder="${h(window.MB_API || 'https://script.google.com/macros/s/…/exec')}" autocomplete="off">`) +
+    `<label class="f" for="s-token">通行碼</label><input class="txt" id="s-token" data-cfg="token" type="password" value="${h(cfg.token)}" autocomplete="off" placeholder="執行 setup() 後在執行記錄看到的那串">` +
+    `<div class="btns"><button class="btn pri" data-act="sync-now">儲存並立即同步</button></div>` +
+    `<details class="help"><summary class="muted">怎麼設定？</summary><ol>` +
+    `<li>到 <b>script.google.com</b> 建立新專案，把 repo 裡 <code>apps-script/Code.gs</code> 的內容貼上。</li>` +
+    `<li>上方選 <code>setup</code> 按「執行」，允許權限；「執行記錄」會出現試算表網址和<b>通行碼</b>。</li>` +
+    `<li>「部署 → 新增部署作業 → 網頁應用程式」，執行身分選「我」，誰可以存取選「<b>任何人</b>」。</li>` +
+    `<li>把部署後的網址（/exec 結尾）和通行碼貼到上面。每台裝置都要輸入一次。</li></ol></details></div>`;
 }
 
 /* ================= 彈出視窗 ================= */
@@ -1228,7 +1228,15 @@ const ACT = {
   mon(el) { U.month = addMonth(U.month, +el.dataset.d); render(); },
   close() { closeSheet(); },
   'sync-now'() {
-    if (!canSync() || !cfg.token) { if (U.view !== 'settings') { U.view = 'settings'; render(); } else toast(!canSync() ? '請先貼上 Apps Script 網址' : '請輸入通行碼'); return; }
+    if (!canSync() || !cfg.token) {
+      const msg = !canSync() ? '請先貼上 Apps Script 網址' : '請輸入通行碼';
+      if (U.view !== 'settings') { U.view = 'settings'; render(); } else toast(msg);
+      // 雲端同步在設定頁最下面：捲過去並把游標放在還沒填的欄位
+      const card = $('#syncCard'), inp = $(!canSync() ? '#s-api' : '#s-token');
+      if (card) card.scrollIntoView({ block: 'start' });
+      if (inp) inp.focus({ preventScroll: true });
+      return;
+    }
     syncNow();
   },
 
