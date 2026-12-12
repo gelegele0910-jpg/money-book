@@ -20,6 +20,7 @@ const SCENES = [
   ['引導金額', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('.card [data-act="guide"]'); await p.click('.accq button:not(.on)'); await p.click('[data-act="g-next"]'); }],
   ['快速按鈕視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="qk-edit"]'); }],
   ['固定收支視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="rec-edit"]'); }],
+  ['對帳視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('.row'); await p.click('#sheet [data-act="acc-recon"]'); await p.fill('#r-act', '12345678'); }],
   ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
 ];
 

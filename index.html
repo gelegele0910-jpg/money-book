@@ -337,7 +337,7 @@ const fmt = n => r2(n).toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 const money = n => '$' + fmt(n);
 const short = n => { n = r2(n); const a = Math.abs(n); return a >= 1e8 ? r2(n / 1e8) + '億' : a >= 1e4 ? r2(n / 1e4) + '萬' : fmt(n); };
 
-const ACC_TYPES = { cash: ['💵', '現金'], bank: ['🏦', '銀行'], card: ['💳', '信用卡'], ewallet: ['📱', '電子支付'], other: ['👛', '其他'] };
+const ACC_TYPES = { cash: ['💵', '現金'], bank: ['🏦', '銀行'], card: ['💳', '信用卡'], ewallet: ['📱', '電子支付'], invest: ['📈', '投資'], other: ['👛', '其他'] };
 const KIND_ZH = { out: '支出', in: '收入', tr: '轉帳' };
 // 預設分類 u:1，任何一台裝置改過都會比它新，新裝置也不會把改過的名字蓋回去
 const DEFAULT_CATS = [
@@ -645,6 +645,7 @@ function runRecurring() {
 function safeSpend(m = mOf(dstr())) {
   const r = { inGot: 0, inSoon: 0, fixGot: 0, fixSoon: 0, other: 0, soon: [] };
   for (const t of monthTx(m)) {
+    if (t.adj === 'inv') continue;
     if (t.kind === 'in') r.inGot += +t.amt;
     else if (t.kind === 'out') { if (t.rec) r.fixGot += +t.amt; else r.other += +t.amt; }
   }
@@ -787,7 +788,7 @@ function txRow(t) {
   }
   return `<button class="row" data-act="tx-edit" data-id="${h(t.id)}"><span class="em" aria-hidden="true">${h(em)}</span>` +
     `<span class="mid"><div>${h(title)}${t.note ? ` <span class="muted">· ${h(t.note)}</span>` : ''}</div>` +
-    `<div class="muted">${t.rec ? '🔁 ' : ''}${h(sub)}</div></span><span class="amt ${cls}">${amt}</span></button>`;
+    `<div class="muted">${t.rec ? '🔁 ' : ''}${t.adj ? '⚖️ ' : ''}${h(sub)}</div></span><span class="amt ${cls}">${amt}</span></button>`;
 }
 function vList() {
   const q = U.q.trim().toLowerCase();
@@ -917,7 +918,7 @@ function vAccounts() {
         `<span class="amt ${v < 0 ? 'out' : ''}">${v < 0 ? '-' : ''}${money(Math.abs(v))}</span></button>`;
     }).join('') + `</div>` +
     `<div class="btns"><button class="btn" data-act="acc-new">＋ 新增帳戶</button><button class="btn pri" data-act="tr-new">🔁 轉帳</button></div>` +
-    `<p class="muted">點帳戶可以改名字、期初餘額，或看這個帳戶的明細。信用卡欠款用負數表示。</p>`;
+    `<p class="muted">點帳戶可以改名字、期初餘額、看明細，或按「⚖️ 對帳」：輸入實際剩多少，本本幫你補記差額。信用卡欠款用負數表示。</p>`;
 }
 
 /* ================= 畫面：設定 ================= */
@@ -1007,9 +1008,51 @@ function sAcc() {
     `<label class="f" for="a-init">期初餘額（開始記帳時帳戶裡有多少；信用卡欠款填負數）</label>` +
     `<input class="txt" id="a-init" data-f="init" inputmode="decimal" value="${h(f.init)}" placeholder="0">` +
     `<div class="btns"><button class="btn pri" data-act="acc-save">儲存</button>` +
-    (f.id ? `<button class="btn" data-act="acc-filter" data-id="${h(f.id)}">看明細</button>` +
+    (f.id ? `<button class="btn" data-act="acc-recon" data-id="${h(f.id)}">⚖️ 對帳</button><button class="btn" data-act="acc-filter" data-id="${h(f.id)}">看明細</button>` +
       `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="acc-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
     `<button class="btn" data-act="close">取消</button></div>`;
+}
+/* ================= 對帳 ================= */
+/** 對帳：輸入帳戶實際的錢（信用卡填還沒繳的卡費、投資填現在的市值），回傳要補記的紀錄（null＝剛好對得起來，NaN＝看不懂） */
+function reconPlan(accId, input) {
+  const a = findRec('accounts', accId);
+  if (!a || a.del) return NaN;
+  const str = String(input == null ? '' : input).trim();
+  if (!str) return NaN;
+  let real = calcAmt(str.replace(/^\s*[-－−]/, ''));
+  if (!(real >= 0 && real < MAX_AMT)) return NaN;
+  if (/^\s*[-－−]/.test(str)) real = -real;
+  if (a.type === 'card') real = -Math.abs(real);
+  const app = balances()[accId] || 0, diff = r2(real - app);
+  if (!diff) return null;
+  const inv = a.type === 'invest', up = diff > 0;
+  const liveCat = (id, kind) => { const c = findRec('cats', id); if (c && !c.del) return id; const x = live('cats').find(c => c.kind === kind); return x ? x.id : id; };
+  const rec = { kind: up ? 'in' : 'out', amt: Math.abs(diff), acc: accId, d: dstr(), adj: inv ? 'inv' : 'fix',
+    cat: up ? liveCat(inv ? 'c-invest' : 'c-otherin', 'in') : liveCat('c-other', 'out'),
+    note: inv ? (up ? '投資損益：賺了' : '投資損益：賠了') : (up ? '對帳：多出來的錢' : '對帳：沒記到的花費') };
+  return { real, app, diff, rec };
+}
+function reconPreview(f) {
+  const p = reconPlan(f.id, f.actual), a = findRec('accounts', f.id) || {};
+  if (!String(f.actual || '').trim()) return '';
+  if (p !== p) return '<span class="out">金額看不懂，請再檢查一次</span>';
+  if (!p) return '剛好對得起來，不用補記 👍';
+  const inv = a.type === 'invest';
+  return p.diff < 0
+    ? `${inv ? '賠了' : '少了'} <b class="out">${money(-p.diff)}</b>，會記一筆${inv ? '「投資損益」' : '「沒記到的花費」'}支出`
+    : `${inv ? '賺了' : '多了'} <b class="in">${money(p.diff)}</b>，會記一筆${inv ? '「投資損益」' : '「多出來的錢」'}收入`;
+}
+function sRecon() {
+  const f = U.f, a = findRec('accounts', f.id) || { name: '', type: 'other' }, app = balances()[f.id] || 0;
+  const lbl = a.type === 'card' ? '現在還沒繳的卡費是多少？' : a.type === 'invest' ? '現在的市值是多少？（看券商或銀行 App）' : '現在實際剩多少？';
+  const appTxt = a.type === 'card' ? `還沒繳的卡費 ${money(Math.max(0, -app))}` : `${app < 0 ? '-' : ''}${money(Math.abs(app))}`;
+  return `<div class="gbig">${buddy('think')}</div><h2 class="gq">⚖️ ${h(a.name)} 對帳</h2>` +
+    `<p class="muted gq">記帳本裡算出來：<b>${appTxt}</b></p>` +
+    `<label class="f" for="r-act">${lbl}</label>` +
+    `<input class="txt" id="r-act" data-f="actual" inputmode="decimal" value="${h(f.actual)}" placeholder="例如：38500">` +
+    `<p class="muted" id="r-prev" aria-live="polite">${reconPreview(f)}</p>` +
+    `<div class="btns"><button class="btn pri" data-act="recon-save" style="flex:1">補記差額</button><button class="btn" data-act="close">取消</button></div>` +
+    `<p class="muted">${a.type === 'invest' ? '投資的漲跌會記成「投資損益」，不會算進「這個月還可以花」。' : '不用想起每一筆花了什麼，差額會記成今天的一筆，備註寫「對帳」。'}</p>`;
 }
 function sCat() {
   const f = U.f;
@@ -1106,7 +1149,7 @@ function itemCheck(f) {
 
 /* ================= 繪製 ================= */
 const VIEWS = { list: vList, report: vReport, budget: vBudget, accounts: vAccounts, settings: vSettings };
-const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec };
+const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon };
 function keepFocus(fn) {
   const a = document.activeElement, key = a && a.dataset && (a.dataset.in || a.dataset.cfg);
   const sel = key && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
@@ -1208,6 +1251,17 @@ const ACT = {
     if (U.arm !== 'del') { U.arm = 'del'; renderSheet(); return; }
     put('accounts', Object.assign({}, findRec('accounts', id), { del: 1 }));
     closeSheet(); toast('已刪除');
+  },
+  'acc-recon'(el) { if (findRec('accounts', el.dataset.id)) { openSheet('recon', { id: el.dataset.id, actual: '' }); const i = $('#r-act'); if (i) i.focus(); } },
+  'recon-save'() {
+    const p = reconPlan(U.f.id, U.f.actual);
+    if (!String(U.f.actual || '').trim()) { toast('請輸入實際的金額'); return; }
+    if (p !== p) { toast('金額看不懂，請再檢查一次'); return; }
+    closeSheet();
+    if (!p) { toast('剛好對得起來 👍'); return; }
+    put('tx', Object.assign({ id: uid() }, p.rec));
+    U.month = mOf(p.rec.d); render();
+    toast(`已補記 ${money(p.rec.amt)}，現在跟實際一樣了`);
   },
   'acc-filter'(el) { U.acc = el.dataset.id; U.q = ''; U.view = 'list'; if (U.sheet) closeSheet(); else render(); },
 
@@ -1313,6 +1367,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (U.sheet === 'recon' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const pv = $('#r-prev'); if (pv) pv.innerHTML = reconPreview(U.f); return; }
   if (U.sheet === 'rec' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const sm = $('#i-sum'); if (sm) sm.innerHTML = recSummary(U.f); return; }
   if (el.dataset.g && U.f && U.f.list) { const w = U.f.list.find(x => x.key === el.dataset.g); if (w) w.bal = el.value; return; }
   if (el.dataset.f && U.f) {

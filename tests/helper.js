@@ -327,6 +327,86 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H8 這個月還可以花：收入扣掉固定支出與已花、每天平均、還沒到的固定收支、超支與沒有收入', bad);
   }
 
+  // H9 對帳：輸入實際剩多少，補記差額（銀行少了→支出、多了→收入、信用卡填卡費、投資記損益且不算進還可以花、剛好、看不懂）
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 12));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-bank', name: '銀行', type: 'bank', init: 5000, o: 2 });
+      put('accounts', { id: 'a-card', name: '信用卡', type: 'card', init: -1000, o: 3 });
+      put('accounts', { id: 'a-inv', name: '永豐 ETF', type: 'invest', init: 0, o: 4 });
+      put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 40000, acc: 'a-bank', cat: 'c-salary' });
+      put('tx', { id: 'i1', kind: 'tr', d: '2027-01-06', amt: 5000, acc: 'a-bank', to: 'a-inv' });
+      render();
+    });
+    const recon = async (name, val) => {
+      await page.click('[data-act="go"][data-v="accounts"]');
+      await page.click(`[data-act="acc-edit"]:has-text("${name}")`);
+      await page.click('#sheet [data-act="acc-recon"]');
+      await page.waitForSelector('#r-act');
+      await page.fill('#r-act', val);
+      return page.textContent('#r-prev');
+    };
+    const bal = () => page.evaluate(() => balances());
+    const before = await page.evaluate(() => safeSpend().left);
+    // 銀行：記帳本算 40000，實際 38500 → 沒記到的花費 1500
+    let pv = await recon('銀行', '40000-1500');
+    if (!/少了 \$1,500/.test(pv)) bad.push('銀行預覽：' + pv);
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '已補記 $1,500');
+    let b = await book(page), t = b.tx.find(x => x.adj === 'fix' && x.acc === 'a-bank');
+    if (!t || t.kind !== 'out' || t.amt !== 1500 || t.cat !== 'c-other' || t.d !== '2027-01-12' || !/沒記到的花費/.test(t.note)) bad.push('銀行補記：' + JSON.stringify(t));
+    if ((await bal())['a-bank'] !== 38500) bad.push('銀行餘額 ' + (await bal())['a-bank']);
+    await page.click('[data-act="go"][data-v="list"]');
+    if (!/⚖️ 銀行/.test(await page.textContent('.list'))) bad.push('明細沒有 ⚖️');
+    if (await page.evaluate(() => safeSpend().left) !== before - 1500) bad.push('沒記到的花費要算進還可以花');
+    // 現金：多出來 200 → 收入
+    pv = await recon('現金', '200');
+    if (!/多了 \$200/.test(pv)) bad.push('現金預覽：' + pv);
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '已補記 $200');
+    b = await book(page); t = b.tx.find(x => x.adj === 'fix' && x.acc === 'a-cash');
+    if (!t || t.kind !== 'in' || t.cat !== 'c-otherin') bad.push('現金補記：' + JSON.stringify(t));
+    // 信用卡：填正的卡費 3000（記帳本算 1000）→ 沒記到的花費 2000，餘額 -3000
+    pv = await recon('信用卡', '3000');
+    if (!/少了 \$2,000/.test(pv)) bad.push('信用卡預覽：' + pv);
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '已補記 $2,000');
+    if ((await bal())['a-card'] !== -3000) bad.push('信用卡餘額 ' + (await bal())['a-card']);
+    // 投資：投了 5000，市值 5230 → 投資損益收入 230，不算進還可以花
+    const left = await page.evaluate(() => safeSpend().left);
+    pv = await recon('永豐 ETF', '5230');
+    if (!/賺了 \$230/.test(pv) || !/投資損益/.test(pv)) bad.push('投資預覽：' + pv);
+    if (!/不會算進「這個月還可以花」/.test(await page.textContent('#sheet'))) bad.push('投資說明沒出現');
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '已補記 $230');
+    b = await book(page); t = b.tx.find(x => x.adj === 'inv');
+    if (!t || t.kind !== 'in' || t.cat !== 'c-invest' || !/投資損益/.test(t.note)) bad.push('投資補記：' + JSON.stringify(t));
+    if (await page.evaluate(() => safeSpend().left) !== left) bad.push('投資損益不該算進還可以花');
+    pv = await recon('永豐 ETF', '5000');
+    if (!/賠了 \$230/.test(pv)) bad.push('投資賠了：' + pv);
+    await page.click('#sheet .pn [data-act="close"]'); await sheetOff(page);
+    // 剛好對得起來：不補記
+    const n = (await book(page)).tx.length;
+    pv = await recon('銀行', '38,500');
+    if (!/剛好對得起來/.test(pv)) bad.push('剛好：' + pv);
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '剛好對得起來');
+    if ((await book(page)).tx.length !== n) bad.push('剛好時不該補記');
+    // 看不懂、空白：不關視窗、不補記
+    await recon('銀行', 'abc');
+    if (!/看不懂/.test(await page.textContent('#r-prev'))) bad.push('看不懂沒提示');
+    await page.click('[data-act="recon-save"]'); await toastHas(page, '金額看不懂');
+    await page.fill('#r-act', ''); await page.click('[data-act="recon-save"]'); await toastHas(page, '請輸入實際的金額');
+    if (!(await page.$('#r-act'))) bad.push('看不懂時視窗被關掉');
+    if ((await book(page)).tx.length !== n) bad.push('看不懂時不該補記');
+    // 名字跳脫
+    await page.click('#sheet .pn [data-act="close"]'); await sheetOff(page);
+    await page.evaluate(() => { put('accounts', { id: 'a-h', name: '<img src=x onerror=alert(1)>', type: 'bank', init: 0, o: 9 }); openSheet('recon', { id: 'a-h', actual: '' }); });
+    if (await page.$('#sheet img')) bad.push('帳戶名字沒有跳脫');
+    // 投資帳戶種類可以選
+    await page.click('#sheet .pn [data-act="close"]'); await sheetOff(page);
+    await page.click('[data-act="acc-new"]');
+    if (!/📈 投資/.test(await page.textContent('#sheet'))) bad.push('新增帳戶沒有投資種類');
+    await ctx.close();
+    result('H9 對帳：補記差額（銀行、現金、信用卡、投資損益不算進還可以花）、剛好、看不懂、跳脫', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
