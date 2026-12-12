@@ -161,4 +161,18 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
   if (tx.getLastRow() !== 1) bad.push('全部刪除後明細還有 ' + (tx.getLastRow() - 1) + ' 列');
   result('B5 明細、月報、帳戶報表', bad);
 }
+// B6 快速按鈕與固定收支（以及以後新增的清單）存上去讀回來都還在；兩台裝置各自存也會合併
+{
+  const g = gasEnv(), { token } = g.setup(), bad = [];
+  const a = { v: 1, quick: [{ id: 'q1', name: '早餐', amt: 75, u: 5 }], rec: [{ id: 'r1', name: '房租', day: 5, u: 5 }], future: [{ id: 'f1', u: 2 }] };
+  g.saveBook(token, JSON.stringify(a));
+  const b = JSON.parse(g.saveBook(token, JSON.stringify({ v: 1, quick: [{ id: 'q2', name: '飲料', amt: 55, u: 6 }] })));
+  const got = JSON.parse(g.getBook(token));
+  for (const r of [b, got]) {
+    if ((r.quick || []).map(x => x.id).sort().join() !== 'q1,q2') bad.push('quick：' + JSON.stringify(r.quick));
+    if ((r.rec || []).length !== 1) bad.push('rec 不見了');
+    if ((r.future || []).length !== 1) bad.push('以後新增的清單不見了');
+  }
+  result('B6 快速按鈕、固定收支與以後的新清單會存在雲端並合併', bad);
+}
 process.exit(fail ? 1 : 0);

@@ -159,8 +159,9 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     const bad = [];
     const { devices } = require('playwright');
     for (const k of ORDER) {
-      const c2 = await browser.newContext({ ...devices['Pixel 7'] });
-      await c2.addInitScript(k => localStorage.setItem('mb-cfg', JSON.stringify({ theme: k })), k);
+      // Android 手機模擬，畫面加高一點：明細頁上面有本本，內容下面才留得出空白可以量
+      const c2 = await browser.newContext({ ...devices['Pixel 7'], viewport: { width: 412, height: 1100 } });
+      await c2.addInitScript(k => localStorage.setItem('mb-cfg', JSON.stringify({ theme: k, guided: 1 })), k);
       const p2 = await c2.newPage(); await blockExternal(p2); await p2.goto(srv.url); await p2.waitForSelector('.empty');
       const vh = await p2.evaluate(() => innerHeight), tabTop = await p2.evaluate(() => document.querySelector('#tabs').getBoundingClientRect().top);
       const bodyH = await p2.evaluate(() => document.body.getBoundingClientRect().bottom);

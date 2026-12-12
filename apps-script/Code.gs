@@ -116,14 +116,25 @@ function saveBook(token, json) {
 /* ---------- 合併（和 index.html 的同名區塊必須一字不差，tests/merge-props.js 會檢查） ---------- */
 
 /* MERGE-BEGIN */
-var BOOK_KEYS = ['accounts', 'cats', 'tx', 'budgets'];
+var BOOK_KEYS = ['accounts', 'cats', 'tx', 'budgets', 'quick', 'rec'];
+
+/** 要合併的清單：固定的幾種，加上任何一邊有的其他清單（以後前端新增清單，不用更新雲端程式也不會被丟掉） */
+function bookKeys(a, b) {
+  var ks = BOOK_KEYS.slice();
+  [a, b].forEach(function (o) {
+    Object.keys(o).forEach(function (k) {
+      if (ks.indexOf(k) < 0 && ks.length < 30 && /^[a-z]{1,16}$/.test(k) && Array.isArray(o[k])) ks.push(k);
+    });
+  });
+  return ks;
+}
 
 /** 逐筆合併兩本帳：同一個 id 留修改時間 u 較新的；結果與合併順序無關 */
 function mergeBook(a, b) {
   a = a && typeof a === 'object' ? a : {};
   b = b && typeof b === 'object' ? b : {};
   var out = { v: 1 };
-  BOOK_KEYS.forEach(function (k) {
+  bookKeys(a, b).sort().forEach(function (k) {
     var m = Object.create(null);
     var all = [].concat(Array.isArray(a[k]) ? a[k] : [], Array.isArray(b[k]) ? b[k] : []);
     all.forEach(function (r) {

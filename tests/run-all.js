@@ -9,6 +9,7 @@ const suites = [
   ['後端', 'backend-props.js', []],
   ['雲端同步', 'sync.js', []],
   ['安裝成 App', 'pwa.js', []],
+  ['小幫手', 'helper.js', []],
   ['可愛風外觀', 'skins.js', []],
   ['手機版面', 'mobile.js', []],
   ['端到端', 'e2e.js', quick ? ['--clicks=60'] : []]

@@ -20,18 +20,20 @@
 ```
 { v:1, accounts:[{id,name,type,init,o,u,del?}], cats:[{id,kind:'out'|'in',ic,name,o,u,del?}],
   tx:[{id,kind:'out'|'in'|'tr',d:'YYYY-MM-DD',amt,acc,cat?(收支),to?(轉帳),note,u,del?}],
-  budgets:[{id:'total'|'c:<分類id>',amt,u}] }
+  budgets:[{id:'total'|'c:<分類id>',amt,u}],
+  quick:[{id,name,kind:'out'|'in',amt,acc,cat,o,u,del?}],          // 快速記帳按鈕
+  rec:[{id,name,kind,amt,acc,cat,day:1-31,from:'YYYY-MM',o,u,del?}] } // 每月固定收支
 ```
 
 - 每筆都有 `id` 與修改時間 `u`（`nowU()`，一定遞增）。**修改一律經過 `put(k, rec)`**（蓋 `u`、存本機、排隊同步）。
 - 刪除是留下 `del:1` 的紀錄（交易只留 `{id,del,u}`；帳戶、分類保留整筆，舊交易才查得到名字）。不可直接從陣列移除，否則同步會被別台裝置加回來。
 - 預設帳戶與分類 `u:1`，任何修改都比它新；新裝置不會蓋掉別台改過的名字。
 - 金額存數字（四捨五入到小數 2 位，`r2()`），輸入可寫算式（`calcAmt()`，自己寫的解析器，不可用 `eval`）。
-- 其他設定在 `mb-cfg`（`api`、`token`、`theme`、`lastAcc`），只存在本機；`mb-dirty`＝有修改還沒同步成功。
+- 其他設定在 `mb-cfg`（`api`、`token`、`theme`、`lastAcc`、`guided`＝本本的引導做過或跳過），只存在本機；`mb-dirty`＝有修改還沒同步成功。
 
 ## 同步
 
-- `mergeBook(a,b)`：逐筆比 `u`，一樣時比 JSON 字串；交換律、結合律、冪等。**`index.html` 與 `Code.gs` 的 `/* MERGE-BEGIN */…/* MERGE-END */` 必須一字不差**（`merge-props.js` M1 檢查），改一邊就複製到另一邊。
+- `mergeBook(a,b)`：逐筆比 `u`，一樣時比 JSON 字串；交換律、結合律、冪等。合併 `BOOK_KEYS` 加上任何一邊有的其他小寫英文名清單（`bookKeys()`），所以前端以後新增清單，雲端不用更新也不會丟掉。**`index.html` 與 `Code.gs` 的 `/* MERGE-BEGIN */…/* MERGE-END */` 必須一字不差**（`merge-props.js` M1 檢查），改一邊就複製到另一邊。
 - 前端只呼叫 `saveBook(token, 整本JSON)`：後端合併、存檔、回傳合併結果，前端再跟這段時間本機的修改合併。防抖 1.5 秒、同時只送一個、失敗依 `SYNC_RETRY` 重試；通行碼錯不重試。
 - `keepalive` 只在頁面隱藏時用，且小於 60KB。
 - 後端：`API_FNS` 白名單（`hasOwnProperty`），所有對外函式第一個參數是通行碼（`checkToken_`，指令碼屬性 `TOKEN`，`setup()` 產生）。寫入包在 `withLock_()`；內容沒變不重寫。報表三張表由 `reportRows_()` 算（純函式，方便測），文字開頭 `= + - @` 加 `'`。
@@ -44,6 +46,15 @@
 - 輸出 HTML 一律用 `h()` 跳脫。搜尋框在輸入法選字中（`isComposing`）不重畫。
 - 顏色只用 CSS 變數（`--ink`、`--card`、`--accent`、`--in`、`--out`、`--s1`/`--s2` 圖表系列、`--good`/`--warn`/`--crit` 預算狀態），淺色與深色（`html[data-theme]`）與 6 款可愛風都要檢查（`tests/mobile.js` 全部都跑）。預算狀態一定搭配圖示與文字，不只靠顏色。
 - 字級寫成 `calc(Npx*var(--fz))`。最小支援 320 寬；新畫面加進 `tests/mobile.js` 的 `SCENES`。
+
+## 小幫手本本（index.html「小幫手本本」區段）
+
+- 角色是帳本精靈「本本」，四種表情 `BUDDY.smile／joy／think／alert`，原稿 `tools/skins/buddy.js`，由 `make-skins.js` 產生（同樣的畫風與手繪筆觸）。畫面上用 `buddy(表情)`，會替 id 加序號避免重複。
+- 明細頁最上面 `helperHtml()`：第一次用（`isFresh()`：沒做過引導、也沒有紀錄）打招呼並邀請設定；剛按快速按鈕顯示「記好了」＋〔復原〕（`U.hbJust`）；剛自動記了固定收支（`U.recNew`）；今天還沒自己記帳就提醒（打開 App 才提醒，不發通知）；記過就顯示今天幾筆與連續天數（`streak()`，自動記的不算）。換頁會清掉 `hbJust`／`recNew`。
+- 引導 `U.sheet='guide'`（`guideForm()`）：勾選錢包 → 輸入每個錢包現在的錢（信用卡填卡費，存成負數）→ 完成。已有的帳戶只改期初餘額、沒勾的不動。關掉視窗也算做過（`cfg.guided`）；設定頁可以再叫出來。
+- 快速按鈕：點一下用今天的日期記一筆（備註＝按鈕名稱）；長按 500ms 或右鍵改開「記一筆」帶入內容（`qkLong`，長按後的 click 不再記）。
+- 固定收支 `runRecurring()`：在開始、同步回來、回到 App、存固定收支時執行；從 `from` 月份到這個月、日子到了的都補記（最多 120 個月），日子大於當月天數記在最後一天。**自動記的紀錄 id 固定為 `r-<固定收支id>-<YYYY-MM>`、`u:1`**：多台裝置各自記也只有一筆，使用者改過或刪掉（u 較大）一定贏，不會復活。新增時從下一個還沒過的日子開始（`recFrom()`）。
+- `tests/helper.js` 用假時鐘（localStorage `test-now`）測換日與補記。
 
 ## 外觀（可愛風 6 款）
 

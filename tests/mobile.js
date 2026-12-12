@@ -15,7 +15,12 @@ const SCENES = [
   ['轉帳', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); await p.click('[data-act="f-kind"][data-k="tr"]'); }],
   ['修改紀錄', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.row'); await p.click('[data-act="tx-del"]'); }],
   ['帳戶視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('.row'); }],
-  ['分類視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="cat-edit"]'); }]
+  ['分類視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="cat-edit"]'); }],
+  ['本本引導', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('.card [data-act="guide"]'); }],
+  ['引導金額', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('.card [data-act="guide"]'); await p.click('.accq button:not(.on)'); await p.click('[data-act="g-next"]'); }],
+  ['快速按鈕視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="qk-edit"]'); }],
+  ['固定收支視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="rec-edit"]'); }],
+  ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
 ];
 
 let fail = 0;
@@ -38,6 +43,9 @@ let fail = 0;
       put('tx', { id: 't2', kind: 'in', d, amt: 123456789, acc: 'a-cash', cat: 'c-salary' });
       put('tx', { id: 't3', kind: 'tr', d, amt: 5000, acc: 'a-long', to: 'a-cash' });
       put('budgets', { id: 'total', amt: 1000 }); put('budgets', { id: 'c:c-x0', amt: 500 });
+      put('quick', { id: 'q1', name: '超級長的快速記帳按鈕名稱二十字', kind: 'out', amt: 9876543.21, acc: 'a-long', cat: 'c-x0', o: 1 });
+      for (let i = 0; i < 5; i++) put('quick', { id: 'q' + (i + 2), name: '早餐' + i, kind: 'out', amt: 75, acc: 'a-cash', cat: 'c-food', o: i + 2 });
+      put('rec', { id: 'r1', name: '超級長的每月固定支出名稱二十字', kind: 'out', amt: 9876543.21, acc: 'a-long', cat: 'c-x0', day: 31, from: '2099-01', o: 1 });
       render();
     });
     for (const [name, go] of SCENES) {
@@ -82,7 +90,7 @@ let fail = 0;
       });
       issues.forEach(i => bad.push(`${tag}：${i}`));
       if (SHOTS && w === 320) await page.screenshot({ path: path.join(__dirname, 'output', `m320-${theme}-${name}.png`) });
-      if (await page.$('#sheet.on')) await page.click('#sheet .btn[data-act="close"]');
+      if (await page.$('#sheet.on')) { await page.keyboard.press('Escape'); await page.waitForSelector('#sheet.on', { state: 'detached' }); }
     }
     await ctx.close();
   }
