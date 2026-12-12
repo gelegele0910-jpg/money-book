@@ -298,6 +298,7 @@ html[data-skin="starry"] #tabs{ background:#22204a; border-top:1.5px solid rgba(
 .balq label{ min-width:0; overflow-wrap:anywhere; } .balq small{ display:block; color:var(--ink2); font-size:calc(12px*var(--fz)); }
 /* 這個月還可以花 */
 .spend-v{ font-size:clamp(22px, 8vw, calc(30px*var(--fz))); font-weight:800; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.rng{ width:100%; accent-color:var(--accent); margin:6px 0 10px; min-height:32px; }
 .spend p{ margin:2px 0 6px; } :is(.spend, .bill) .setrow .nm{ white-space:normal; overflow-wrap:anywhere; } :is(.spend, .bill) .setrow .nm small{ display:block; color:var(--ink2); font-size:calc(12px*var(--fz)); }
 .spend .setrow > span:last-child{ font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
 /* 設定頁的外觀選擇 */
@@ -404,7 +405,7 @@ const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return 
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { toast('瀏覽器空間不足，資料可能沒存到'); return false; } };
 function loadJSON(k) { try { return JSON.parse(lsGet(k) || 'null'); } catch (e) { return null; } }
 
-const cfg = Object.assign({ api: '', token: '', theme: 'auto', lastAcc: '' }, loadJSON('mb-cfg') || {});
+const cfg = Object.assign({ api: '', token: '', theme: 'auto', lastAcc: '', sfx: 1, bgm: 0, tune: 'auto', sfxVol: 60, bgmVol: 40 }, loadJSON('mb-cfg') || {});
 const saveCfg = () => lsSet('mb-cfg', JSON.stringify(cfg));
 
 // 舊資料或匯入的資料缺欄位時，跟一本新帳合併就會補齊預設帳戶與分類
@@ -928,6 +929,7 @@ function applyTheme() {
 
 let toastT = 0;
 function toast(msg, ms) {
+  if (!SND.tick) { const k = /^[⚠!]/.test(msg) ? 'warn' : /^(已刪除|已復原)/.test(msg) ? 'del' : /^(已儲存|已修改|記好了|已套用|好的|已補記|已經|剛好)/.test(msg) ? 'save' : /^(請|金額看不懂|.*看不懂|還有 \d+ 筆|至少)/.test(msg) ? 'oops' : ''; if (k) sfx(k); }
   const el = $('#toast'); el.textContent = msg; el.classList.add('on');
   clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), ms || 2600);
 }
@@ -1194,6 +1196,8 @@ function vSettings() {
       `<button class="skin${cfg.theme === k ? ' on' : ''}" data-act="theme" data-k="${k}" aria-pressed="${cfg.theme === k}" style="background:${v.bg};color:${v.ink}">${SKIN_PICK[k]}<span>${v.n}</span></button>`).join('') +
     `</div><h3>簡單</h3><div class="seg">` + [['auto', '跟著系統'], ['light', '淺色'], ['dark', '深色']].map(([k, t]) =>
       `<button class="${cfg.theme === k ? 'on' : ''}" data-act="theme" data-k="${k}">${t}</button>`).join('') + `</div></div>` +
+
+    soundCard() +
 
     `<div class="card"><h2>備份與匯出</h2><p class="muted">共 ${allTx().length} 筆紀錄。匯入備份會和現在的資料合併，不會刪掉現有紀錄。</p>` +
     `<div class="btns"><button class="btn" data-act="export-json">下載備份</button><button class="btn" data-act="import-json">匯入備份</button>` +
@@ -1471,6 +1475,128 @@ function renderSheet() {
 function openSheet(k, f) { U.sheet = k; U.f = f; U.arm = ''; renderSheet(); const first = $('#sheet input'); if (first && k === 'tx' && !f.id) first.focus(); }
 function closeSheet() { if (U.sheet === 'guide' && !cfg.guided) { cfg.guided = 1; saveCfg(); } U.sheet = null; U.f = null; U.arm = ''; renderSheet(); render(); }
 
+/* ================= 聲音 ================= */
+// 效果音與背景音樂都用 Web Audio 即時合成（沒有音樂檔、離線可用）。設定存在 cfg（每台裝置各自設定）。
+// 手機規定要先有使用者點擊才能出聲：第一次點擊時才建立 AudioContext、開始背景音樂。
+const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const n2f = n => { const m = /^([A-G])(b|#)?(\d)$/.exec(n); return 440 * Math.pow(2, ((+m[3] + 1) * 12 + NOTE[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) - 69) / 12); };
+/** 曲子：每個聲部是 [音（多個用 + 連起來；null＝休息）, 拍數]，各聲部總拍數一樣才會一起循環 */
+const bars = (chords, pat) => chords.flatMap(c => pat.map(([k, b]) => [c[k], b]));
+const TUNES = {
+  box: { name: '音樂盒', bpm: 100, voices: [
+    { inst: 'bell', vol: .5, notes: [['E5', 1], ['G5', 1], ['C6', 1], ['B5', 1], ['G5', 2], ['A5', 1], ['G5', 1], ['E5', 1], ['D5', 1], ['C5', 2],
+      ['D5', 1], ['E5', 1], ['G5', 1], ['A5', 1], ['G5', 2], ['E5', 1], ['D5', 1], ['C5', 1], ['D5', 1], ['E5', 2],
+      ['E5', 1], ['G5', 1], ['C6', 1], ['D6', 1], ['E6', 2], ['D6', 1], ['C6', 1], ['A5', 1], ['G5', 1], ['E5', 2],
+      ['F5', 1], ['A5', 1], ['G5', 1], ['E5', 1], ['D5', 2], ['C5', 3], [null, 3]] },
+    { inst: 'soft', vol: .35, notes: [['C3', 3], ['G3', 3], ['F2', 3], ['C3', 3], ['G2', 3], ['D3', 3], ['C3', 3], ['G2', 3],
+      ['C3', 3], ['E3', 3], ['F2', 3], ['A2', 3], ['G2', 3], ['B2', 3], ['C3', 3], ['C3', 3]] }] },
+  pop: { name: '輕快', bpm: 120, voices: [
+    { inst: 'pluck', vol: .65, notes: [['F5', .5], ['A5', .5], ['C6', 1], ['A5', .5], ['C6', .5], ['D6', 1], ['C6', .5], ['A5', .5], ['F5', 1], ['G5', 1], [null, 1],
+      ['A5', .5], ['Bb5', .5], ['C6', 1], ['F6', 1], ['E6', .5], ['D6', .5], ['C6', 2], [null, 2],
+      ['D6', .5], ['C6', .5], ['A5', 1], ['Bb5', .5], ['A5', .5], ['G5', 1], ['A5', .5], ['G5', .5], ['F5', 1], ['D5', 1], [null, 1],
+      ['E5', .5], ['F5', .5], ['G5', 1], ['A5', 1], ['C6', 1], ['F5', 2], [null, 2]] },
+    { inst: 'pluck', vol: .5, notes: bars([['F2', 'C3'], ['F2', 'C3'], ['Bb2', 'F3'], ['C3', 'G3'], ['Bb2', 'F3'], ['F2', 'C3'], ['C3', 'G3'], ['F2', 'C3']], [[0, 1], [1, 1], [0, 1], [1, 1]]) }] },
+  cafe: { name: '下午茶', bpm: 88, voices: [
+    { inst: 'ep', vol: .45, notes: [['E5', 1], ['G5', .5], ['A5', .5], ['B5', 1], ['A5', 1], ['G5', 1.5], ['E5', .5], ['D5', 2], ['C5', 1], ['E5', .5], ['G5', .5], ['A5', 1], ['G5', 1], ['E5', 3], [null, 1],
+      ['F5', 1], ['A5', .5], ['C6', .5], ['E6', 1], ['D6', 1], ['C6', 1.5], ['A5', .5], ['G5', 2], ['E5', 1], ['G5', .5], ['E5', .5], ['D5', 1], ['C5', 1], ['C5', 3], [null, 1]] },
+    { inst: 'pad', vol: .22, notes: [['C3+E3+G3+B3', 4], ['A2+C3+E3+G3', 4], ['D3+F3+A3+C4', 4], ['G2+B2+D3+F3', 4], ['F2+A2+C3+E3', 4], ['E2+G2+B2+D3', 4], ['D3+F3+A3+C4', 2], ['G2+B2+D3+F3', 2], ['C3+E3+G3+B3', 4]] }] },
+  night: { name: '星空', bpm: 66, voices: [
+    { inst: 'soft', vol: .45, notes: [['E5', 2], ['G5', 2], ['A5', 3], [null, 1], ['G5', 2], ['E5', 2], ['D5', 3], [null, 1], ['C5', 2], ['D5', 2], ['E5', 2], ['G5', 2], ['A4', 6], [null, 2]] },
+    { inst: 'pad', vol: .25, notes: [['A3+C4+E4', 8], ['G3+B3+D4', 8], ['F3+A3+C4', 8], ['A3+C4+E4', 8]] }] }
+};
+const SKIN_TUNE = { strawberry: 'box', lavender: 'box', mint: 'pop', lemon: 'pop', pudding: 'cafe', starry: 'night' };
+const tuneOf = () => cfg.tune !== 'auto' && TUNES[cfg.tune] ? cfg.tune : SKIN_TUNE[cfg.theme] || (document.documentElement.classList.contains('dark') ? 'night' : 'box');
+const SND = { ctx: null, sfxG: null, bgmG: null, tick: false, log: [], notes: 0, play: null, timer: 0 };
+function sndCtx() {
+  if (SND.ctx) return SND.ctx;
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+  try { SND.ctx = new AC(); } catch (e) { return null; }
+  SND.sfxG = SND.ctx.createGain(); SND.sfxG.connect(SND.ctx.destination);
+  SND.bgmG = SND.ctx.createGain(); SND.bgmG.connect(SND.ctx.destination);
+  sndVol();
+  return SND.ctx;
+}
+function sndVol() {
+  if (!SND.ctx) return;
+  SND.sfxG.gain.value = (cfg.sfxVol / 100) * 0.5;
+  SND.bgmG.gain.value = (cfg.bgmVol / 100) * 0.25;
+}
+/** 一個音：inst 決定音色（bell 音樂盒、pluck 撥弦、soft 柔和、pad 和弦鋪底、ep 電鋼琴） */
+function tone(dest, f, t, dur, inst, vol) {
+  const c = SND.ctx, g = c.createGain(); g.connect(dest);
+  const osc = (type, ff, v) => { const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.value = ff; og.gain.value = v; o.connect(og); og.connect(g); o.start(t); return o; };
+  let end;
+  if (inst === 'bell') { osc('sine', f, 1); osc('sine', f * 2, .25); osc('sine', f * 3.01, .08); end = t + Math.min(1.6, dur * 1.8 + .3); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, end); }
+  else if (inst === 'pluck') { osc('triangle', f, 1); osc('sine', f * 2, .2); end = t + .45; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, end); }
+  else if (inst === 'ep') { osc('sine', f, 1); osc('sine', f * 1.004, .6); osc('sine', f * 2, .15); end = t + Math.min(2, dur + .8); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, end); }
+  else if (inst === 'pad') { osc('triangle', f, .7); osc('sine', f * 1.003, .6); end = t + dur + 1; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(.6, dur / 2)); g.gain.setValueAtTime(vol, t + dur); g.gain.linearRampToValueAtTime(0, end); }
+  else { osc('sine', f, 1); osc('sine', f * 2, .1); end = t + dur + .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .06); g.gain.setValueAtTime(vol, t + Math.max(.07, dur - .05)); g.gain.linearRampToValueAtTime(0, end); }
+  setTimeout(() => g.disconnect(), (end - c.currentTime) * 1000 + 200);
+  SND.notes++;
+}
+const SFX = {
+  tap: [['A5', 0, .05, 'pluck', .25]],
+  save: [['C6', 0, .12, 'bell', .5], ['E6', .08, .2, 'bell', .5]],
+  coin: [['B5', 0, .07, 'pluck', .5], ['E6', .07, .3, 'bell', .55]],
+  del: [['G5', 0, .08, 'soft', .35], ['D5', .08, .14, 'soft', .35]],
+  warn: [['E5', 0, .1, 'pluck', .45], ['C5', .13, .18, 'pluck', .45]],
+  oops: [['A4', 0, .1, 'soft', .3]],
+  yay: [['C5', 0, .1, 'bell', .45], ['E5', .07, .1, 'bell', .45], ['G5', .14, .1, 'bell', .45], ['C6', .21, .35, 'bell', .55]]
+};
+function sfx(k) {
+  SND.tick = true; setTimeout(() => { SND.tick = false; }, 0);
+  if (!cfg.sfx || !SFX[k]) return;
+  SND.log.push(k); if (SND.log.length > 50) SND.log.shift();
+  const c = sndCtx(); if (!c) return;
+  if (c.state === 'suspended') c.resume();
+  const t = c.currentTime + .01;
+  for (const [n, at, d, inst, v] of SFX[k]) tone(SND.sfxG, n2f(n), t + at, d, inst, v);
+}
+/** 背景音樂：每 0.1 秒把接下來 0.5 秒內的音排好；各聲部獨立循環 */
+function bgmStart(force) {
+  if (!cfg.bgm) return bgmStop();
+  const c = sndCtx(); if (!c) return;
+  if (c.state === 'suspended') c.resume();
+  const k = tuneOf();
+  if (SND.play && SND.play.k === k && !force) return;
+  bgmStop();
+  const tu = TUNES[k], beat = 60 / tu.bpm, t0 = c.currentTime + .15;
+  SND.play = { k, vs: tu.voices.map(v => ({ v, i: 0, t: t0 })) };
+  const pump = () => {
+    if (!SND.play || document.hidden) return;
+    const until = c.currentTime + .5;
+    for (const s of SND.play.vs) {
+      while (s.t < until) {
+        const [n, b] = s.v.notes[s.i];
+        if (n) for (const x of n.split('+')) tone(SND.bgmG, n2f(x), s.t, b * beat, s.v.inst, s.v.vol / (n.includes('+') ? 2 : 1));
+        s.t += b * beat; s.i = (s.i + 1) % s.v.notes.length;
+      }
+    }
+  };
+  pump(); SND.timer = setInterval(pump, 100);
+}
+function bgmStop() { clearInterval(SND.timer); SND.timer = 0; SND.play = null; }
+// 第一次點擊後才能出聲（手機規定）
+['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, () => { if (cfg.bgm && !SND.play) bgmStart(); else if (SND.ctx && SND.ctx.state === 'suspended' && !document.hidden) SND.ctx.resume(); }, { passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (!SND.ctx) return;
+  if (document.hidden) { SND.ctx.suspend(); }
+  else if (cfg.bgm || cfg.sfx) { SND.ctx.resume(); if (SND.play) { const c = SND.ctx; for (const s of SND.play.vs) s.t = Math.max(s.t, c.currentTime + .1); } }
+});
+function soundCard() {
+  const seg = (k, on) => `<div class="seg">` + [[1, '開'], [0, '關']].map(([v, t]) => `<button class="${(on ? 1 : 0) === v ? 'on' : ''}" data-act="snd-${k}" data-k="${v}">${t}</button>`).join('') + `</div>`;
+  const cur = tuneOf();
+  return `<div class="card"><h2>🎵 聲音</h2>` +
+    `<h3>效果音</h3>${seg('sfx', cfg.sfx)}` +
+    `<label class="f" for="s-sv">音量</label><input type="range" class="rng" id="s-sv" min="5" max="100" step="5" value="${+cfg.sfxVol}" data-snd="sfxVol" aria-label="效果音音量">` +
+    `<div class="chips">` + [['save', '記好了'], ['coin', '收入'], ['del', '刪除'], ['warn', '提醒'], ['yay', '慶祝']].map(([k, t]) => `<button class="chip" data-act="snd-try" data-k="${k}">▶ ${t}</button>`).join('') + `</div>` +
+    `<h3>背景音樂</h3>${seg('bgm', cfg.bgm)}` +
+    `<div class="chips">` + [['auto', `跟著外觀（${TUNES[SKIN_TUNE[cfg.theme] || cur].name}）`]].concat(Object.entries(TUNES).map(([k, v]) => [k, v.name])).map(([k, t]) =>
+      `<button class="chip${cfg.tune === k ? ' on' : ''}" data-act="snd-tune" data-k="${k}">${h(t)}</button>`).join('') + `</div>` +
+    `<label class="f" for="s-bv">音量</label><input type="range" class="rng" id="s-bv" min="5" max="100" step="5" value="${+cfg.bgmVol}" data-snd="bgmVol" aria-label="背景音樂音量">` +
+    `<p class="muted">聲音是手機的「媒體音量」。第一次打開 App 要先點一下畫面，背景音樂才會開始（手機的規定）；切到別的 App 會自動停。</p></div>`;
+}
+
 /* ================= 動作 ================= */
 function download(name, text, type) {
   const a = document.createElement('a');
@@ -1543,6 +1669,7 @@ const ACT = {
     closeSheet();
     // 這一筆讓預算跨過 8 成或超支時提醒
     const up = budgetStates(m).filter(s => s.lv > (before[s.id] || 0)).sort((a, b) => b.lv - a.lv);
+    sfx(dup || up.length ? 'warn' : rec.kind === 'in' ? 'coin' : 'save');
     if (dup) { toast(`這個月本本已經自動記了一筆「${dup}」，兩筆重複了，請刪掉其中一筆`, 5000); return; }
     toast(up.length ? (up[0].lv === 2 ? '⚠ ' : '! ') + budgetMsg(up[0]) : f.id ? '已修改' : '記好了！', up.length ? 4000 : 0);
   },
@@ -1639,7 +1766,11 @@ const ACT = {
     if (U.arm !== 'del') { U.arm = 'del'; renderSheet(); return; }
     put('goals', Object.assign({}, findRec('goals', U.f.id), { del: 1 })); closeSheet(); toast('已刪除');
   },
-  'goal-ok'(el) { const g = findRec('goals', el.dataset.id); if (g) { put('goals', Object.assign({}, g, { cheered: 1 })); render(); } },
+  'goal-ok'(el) { const g = findRec('goals', el.dataset.id); if (g) { sfx('yay'); put('goals', Object.assign({}, g, { cheered: 1 })); render(); } },
+  'snd-sfx'(el) { cfg.sfx = +el.dataset.k; saveCfg(); if (cfg.sfx) sfx('save'); render(); },
+  'snd-bgm'(el) { cfg.bgm = +el.dataset.k; saveCfg(); SND.tick = true; setTimeout(() => { SND.tick = false; }, 0); if (cfg.bgm) bgmStart(); else bgmStop(); render(); },
+  'snd-tune'(el) { cfg.tune = el.dataset.k; saveCfg(); SND.tick = true; setTimeout(() => { SND.tick = false; }, 0); if (!cfg.bgm) { cfg.bgm = 1; saveCfg(); } bgmStart(true); render(); },
+  'snd-try'(el) { const was = cfg.sfx; cfg.sfx = 1; sfx(el.dataset.k); cfg.sfx = was; },
   'acc-filter'(el) { U.acc = el.dataset.id; U.q = ''; U.view = 'list'; if (U.sheet) closeSheet(); else render(); },
 
   'cat-new'(el) { openSheet('cat', { id: '', kind: el.dataset.k, name: '', ic: '' }); },
@@ -1682,7 +1813,7 @@ const ACT = {
     const q = findRec('quick', el.dataset.qk); if (!q || q.del) return;
     if (!findRec('accounts', q.acc) || findRec('accounts', q.acc).del) { toast('這個按鈕的帳戶已經刪掉了，請到設定修改'); return; }
     const rec = { id: uid(), kind: q.kind === 'in' ? 'in' : 'out', d: dstr(), amt: q.amt, acc: q.acc, cat: q.cat, note: q.name };
-    put('tx', rec); cfg.lastAcc = rec.acc; saveCfg();
+    put('tx', rec); cfg.lastAcc = rec.acc; saveCfg(); sfx(rec.kind === 'in' ? 'coin' : 'save');
     U.hbJust = { id: rec.id }; U.recNew = null; U.month = mOf(rec.d); U.q = ''; render();
   },
   'hb-undo'() {
@@ -1744,7 +1875,7 @@ const ACT = {
     put('rec', Object.assign({}, findRec('rec', U.f.id), { del: 1 })); closeSheet(); toast('已刪除（已經記好的紀錄還在）');
   },
 
-  theme(el) { cfg.theme = el.dataset.k; saveCfg(); applyTheme(); render(); },
+  theme(el) { cfg.theme = el.dataset.k; saveCfg(); applyTheme(); if (cfg.bgm && cfg.tune === 'auto') bgmStart(); render(); },
   'export-json'() { download(`記帳本備份-${dstr()}.json`, JSON.stringify(B), 'application/json'); },
   'import-json'() { $('#importFile').value = ''; $('#importFile').click(); },
   'export-csv'() { download(`記帳本-${dstr()}.csv`, toCsv(), 'text/csv;charset=utf-8'); }
@@ -1754,10 +1885,11 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const fn = ACT[el.dataset.act];
-  if (fn) { e.preventDefault(); fn(el, e); }
+  if (fn) { e.preventDefault(); fn(el, e); if (!SND.tick && el.dataset.act !== 'close') sfx('tap'); }
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.dataset.snd) { cfg[el.dataset.snd] = Math.max(5, Math.min(100, +el.value || 40)); saveCfg(); sndVol(); return; }
   if (U.sheet === 'plan' && el.dataset.pl && U.f) { const r = U.f.rows[+el.dataset.pl]; if (r) r.v = el.value; const ft = $('#pl-foot'); if (ft) ft.innerHTML = planFoot(U.f); return; }
   if (U.sheet === 'goal' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const gs = $('#g-sum'); if (gs) gs.textContent = goalSummary(U.f); return; }
   if (U.sheet === 'recon' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const pv = $('#r-prev'); if (pv) pv.innerHTML = reconPreview(U.f); return; }
