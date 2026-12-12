@@ -603,18 +603,33 @@ const dim = m => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
 const recDate = (r, m) => `${m}-${pad(Math.min(Math.max(1, r.day | 0), dim(m)))}`;
 /** 新增固定收支時從哪個月開始：這個月的日子還沒過（或就是今天）就從這個月 */
 const recFrom = day => { const t = dstr(), m = mOf(t); return recDate({ day }, m) >= t ? m : addMonth(m, 1); };
-function recNext(r) { const t = dstr(); let m = r.from > mOf(t) ? r.from : mOf(t); if (recDate(r, m) < t) m = addMonth(m, 1); return recDate(r, m); }
+const mDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
+/** 分期：r.n 總共幾期、r.paid 開始自動記之前已經繳了幾期。第 m 個月是第幾期；最後一期的月份（沒有分期回傳 null） */
+const recIdx = (r, m) => (r.paid | 0) + mDiff(r.from, m) + 1;
+const recEnd = r => r.n > 0 ? addMonth(r.from, r.n - (r.paid | 0) - 1) : null;
+/** 分期繳到第幾期了（日子到了的才算） */
+function recPaidNow(r) { const t = dstr(); let m = mOf(t); if (recDate(r, m) > t) m = addMonth(m, -1); return Math.max(r.paid | 0, Math.min(r.n, recIdx(r, m))); }
+const recDone = r => !!recEnd(r) && recDate(r, recEnd(r)) <= dstr();
+/** 下一次自動記的日子；分期繳完了回傳空字串 */
+function recNext(r) {
+  const t = dstr(); let m = r.from > mOf(t) ? r.from : mOf(t); if (recDate(r, m) < t) m = addMonth(m, 1);
+  return recEnd(r) && m > recEnd(r) ? '' : recDate(r, m);
+}
+const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 /** 固定收支：日子到了自動記一筆。id 用「r-固定收支-月份」，好幾台裝置都記也只會有一筆；
  *  修改時間 u:1，使用者改過或刪掉（u 較大）一定贏，同步回來也不會復活 */
 function runRecurring() {
   const t = dstr(), now = mOf(t), made = [];
   for (const r of recs()) {
     if (!/^\d{4}-\d{2}$/.test(r.from || '')) continue;
+    const end = recEnd(r);
     for (let m = r.from, i = 0; m <= now && i < 120; m = addMonth(m, 1), i++) {
-      const d = recDate(r, m); if (d > t) break;
+      const d = recDate(r, m); if (d > t || (end && m > end)) break;
       const id = `r-${r.id}-${m}`;
       if (findRec('tx', id)) continue;
       const tx = { id, kind: r.kind === 'in' ? 'in' : 'out', d, amt: r.amt, acc: r.acc, cat: r.cat, note: r.name, rec: r.id, u: 1 };
+      // 分期：備註加上第幾期，最後一期標記起來讓本本恭喜
+      if (end) { tx.pi = recIdx(r, m); tx.pn = r.n; tx.note = `${r.name}（第 ${tx.pi}/${r.n} 期）`; }
       B.tx.push(tx); made.push(tx);
     }
   }
@@ -637,6 +652,8 @@ function helperHtml() {
   } else if (U.recNew && U.recNew.length) {
     mood = 'joy'; say = `${g}！固定收支我幫你記好了：`;
     sub = U.recNew.slice(0, 3).map(t => `${h(t.note)} ${money(t.amt)}`).join('、') + (U.recNew.length > 3 ? ` 等 ${U.recNew.length} 筆` : '');
+    const fin = U.recNew.filter(t => t.pn && t.pi === t.pn);
+    if (fin.length) sub += `<br>🎉 ${fin.map(t => h(t.note.replace(/（第.*期）$/, ''))).join('、')}繳完最後一期了，以後不會再記！`;
   } else if (!n) {
     mood = 'alert'; say = `${g}！今天還沒記帳喔`; sub = '花 1 分鐘，把今天花的錢記下來吧 🔔';
   } else {
@@ -885,10 +902,13 @@ function vSettings() {
     (quicks().length ? quicks().map(q => `<div class="setrow"><span class="nm">${qkLabel(q)}</span><button class="btn" data-act="qk-edit" data-id="${h(q.id)}">修改</button></div>`).join('') : '<p class="muted">還沒有按鈕</p>') +
     `<div class="btns"><button class="btn" data-act="qk-new">＋ 新增按鈕</button></div></div>` +
 
-    `<div class="card"><h2>每月固定收支</h2><p class="muted">房租、手機費、訂閱、薪水…日子到了本本會自動記一筆（記錄前面有 🔁）。</p>` +
-    (recs().length ? recs().map(r => `<button class="row" data-act="rec-edit" data-id="${h(r.id)}"><span class="em" aria-hidden="true">${h(catOf(r.cat).ic || '🔁')}</span>` +
-      `<span class="mid"><div>${h(r.name)}</div><div class="muted">每月 ${r.day >= 31 ? '月底' : r.day + ' 號'} · ${h(accOf(r.acc).name)} · 下次 ${+recNext(r).slice(5, 7)}/${+recNext(r).slice(8)}</div></span>` +
-      `<span class="amt ${r.kind === 'in' ? 'in' : 'out'}">${r.kind === 'in' ? '+' : '-'}${money(r.amt)}</span></button>`).join('') : '<p class="muted">還沒有固定收支</p>') +
+    `<div class="card"><h2>每月固定收支</h2><p class="muted">房租、房貸、訂閱、薪水、分期付款…日子到了本本會自動記一筆（記錄前面有 🔁），分期繳完就停。</p>` +
+    (recs().length ? recs().sort((a, b) => recDone(a) - recDone(b)).map(r => {
+      const nx = recNext(r), inst = r.n > 0 ? (recDone(r) ? `已繳完 ${r.n} 期 🎉` : `分期 ${recPaidNow(r)}/${r.n} 期 · 還剩 ${r.n - recPaidNow(r)} 期`) : '';
+      return `<button class="row" data-act="rec-edit" data-id="${h(r.id)}"><span class="em" aria-hidden="true">${h(catOf(r.cat).ic || '🔁')}</span>` +
+        `<span class="mid"><div>${h(r.name)}</div><div class="muted">${inst ? inst + '<br>' : ''}每月 ${r.day >= 31 ? '月底' : r.day + ' 號'} · ${h(accOf(r.acc).name)}${nx ? ' · 下次 ' + md(nx) : ''}</div></span>` +
+        `<span class="amt ${r.kind === 'in' ? 'in' : 'out'}">${r.kind === 'in' ? '+' : '-'}${money(r.amt)}</span></button>`;
+    }).join('') : '<p class="muted">還沒有固定收支</p>') +
     `<div class="btns"><button class="btn" data-act="rec-new">＋ 新增固定收支</button></div></div>` +
 
     `<div class="card"><h2>分類</h2><h3>支出</h3>${catList('out')}<h3>收入</h3>${catList('in')}` +
@@ -1004,10 +1024,27 @@ function sRec() {
   return `<h2>${f.id ? '修改固定收支' : '新增固定收支'}</h2>` + itemFields(f, '例如：房租') +
     `<label class="f" for="i-day">每月幾號</label><select class="txt" id="i-day" data-f="day">` +
     Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}"${+f.day === d ? ' selected' : ''}>${d === 31 ? '月底（31 號；小月記在最後一天）' : d + ' 號'}</option>`).join('') + `</select>` +
-    `<p class="muted">${f.id ? '修改只影響之後自動記的；已經記好的紀錄可以在明細裡改。' : `從 ${(d => +d.slice(5, 7) + '/' + +d.slice(8))(recDate({ day: f.day }, recFrom(+f.day)))} 開始，日子到了自動記一筆。`}</p>` +
+    `<label class="f">要記幾個月</label><div class="seg">` + [['always', '每個月一直記'], ['inst', '分期（繳完就停）']].map(([k, t]) =>
+      `<button class="${f.mode === k ? 'on' : ''}" data-act="i-mode" data-k="${k}">${t}</button>`).join('') + `</div>` +
+    (f.mode === 'inst' ? `<div class="two"><div><label class="f" for="i-n">總共幾期</label><input class="txt" id="i-n" data-f="n" inputmode="numeric" value="${h(f.n)}" placeholder="例如：12"></div>` +
+      `<div><label class="f" for="i-paid">${f.id ? '開始用記帳本之前已經繳了幾期' : '已經繳了幾期'}</label><input class="txt" id="i-paid" data-f="paid" inputmode="numeric" value="${h(f.paid)}" placeholder="0"></div></div>` : '') +
+    `<p class="muted" id="i-sum">${recSummary(f)}</p>` +
     `<div class="btns"><button class="btn pri" data-act="rec-save">儲存</button>` +
     (f.id ? `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="rec-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
     `<button class="btn" data-act="close">取消</button></div>`;
+}
+/** 固定收支視窗下面的說明：從哪天開始、分期到哪一期、總共多少 */
+function recSummary(f) {
+  const day = Math.min(31, Math.max(1, parseInt(f.day, 10) || 1));
+  const old = f.id && findRec('rec', f.id), from = old ? old.from : recFrom(day), r = { day, from };
+  if (f.mode !== 'inst') return f.id ? '修改只影響之後自動記的；已經記好的紀錄可以在明細裡改。' : `從 ${md(recDate(r, from))} 開始，每個月日子到了自動記一筆。`;
+  const n = Number(String(f.n).trim()), paid = String(f.paid).trim() === '' ? 0 : Number(String(f.paid).trim()), amt = calcAmt(f.amt);
+  if (!Number.isInteger(n) || n < 1 || !Number.isInteger(paid) || paid < 0 || paid >= n) return '填好總共幾期、已經繳了幾期，我會算出什麼時候繳完。';
+  Object.assign(r, { n, paid });
+  const end = recDate(r, recEnd(r)), nx = old ? recNext(r) : '', first = old ? (nx ? recIdx(r, mOf(nx)) : 0) : paid + 1;
+  if (old && !nx) return `${end.slice(0, 4)}/${md(end)} 已經繳完第 ${n} 期，不會再記了。`;
+  return `${old ? '下一期是' : '從 ' + md(recDate(r, from)) + ' 開始記'}第 ${first} 期，${end.slice(0, 4)}/${md(end)} 繳完第 ${n} 期就停` +
+    (amtOk(amt) ? `（每期 ${money(amt)}，總共 ${money(amt * n)}）` : '') + '。';
 }
 function itemForm(r, extra) {
   const a = accs(), acc = r ? r.acc : (a.find(x => x.id === cfg.lastAcc) || a[0] || {}).id;
@@ -1192,12 +1229,23 @@ const ACT = {
     put('quick', Object.assign({}, findRec('quick', U.f.id), { del: 1 })); closeSheet(); toast('已刪除');
   },
   'i-kind'(el) { const f = U.f; f.kind = el.dataset.k; const list = cats(f.kind); if (!list.some(c => c.id === f.cat)) f.cat = (list[0] || {}).id || ''; renderSheet(); },
-  'rec-new'() { openSheet('rec', itemForm(null, { day: String(new Date().getDate()) })); },
-  'rec-edit'(el) { const r = findRec('rec', el.dataset.id); if (r && !r.del) openSheet('rec', itemForm(r, { day: String(r.day) })); },
+  'rec-new'() { openSheet('rec', itemForm(null, { day: String(new Date().getDate()), mode: 'always', n: '', paid: '' })); },
+  'rec-edit'(el) { const r = findRec('rec', el.dataset.id); if (r && !r.del) openSheet('rec', itemForm(r, { day: String(r.day), mode: r.n > 0 ? 'inst' : 'always', n: r.n > 0 ? String(r.n) : '', paid: r.n > 0 ? String(r.paid | 0) : '' })); },
+  'i-mode'(el) { U.f.mode = el.dataset.k; renderSheet(); },
   'rec-save'() {
     const v = itemCheck(U.f); if (!v) return;
     const day = Math.min(31, Math.max(1, parseInt(U.f.day, 10) || 1)), old = U.f.id && findRec('rec', U.f.id);
-    put('rec', Object.assign({}, old || { id: uid(), from: recFrom(day), o: Math.max(0, ...B.rec.map(r => r.o || 0)) + 1 }, v, { day }));
+    let inst = { n: 0, paid: 0 };
+    if (U.f.mode === 'inst') {
+      const n = Number(String(U.f.n).trim()), paid = String(U.f.paid).trim() === '' ? 0 : Number(String(U.f.paid).trim());
+      if (!Number.isInteger(n) || n < 1 || n > 600) { toast('請填總共幾期（1～600）'); return; }
+      if (!Number.isInteger(paid) || paid < 0) { toast('已經繳了幾期請填 0 或正整數'); return; }
+      if (paid >= n) { toast('已經全部繳完了，不用再設定喔'); return; }
+      inst = { n, paid };
+    }
+    // 分期改回一直記：從下一次開始，不補記分期結束後那段時間
+    const restart = old && old.n > 0 && !inst.n ? { from: recFrom(day) } : {};
+    put('rec', Object.assign({}, old || { id: uid(), from: recFrom(day), o: Math.max(0, ...B.rec.map(r => r.o || 0)) + 1 }, v, { day }, inst, restart));
     closeSheet();
     const made = runRecurring();
     toast(made.length ? `已儲存，今天的 ${v.name} 已經自動記好了` : '已儲存，日子到了會自動記');
@@ -1222,6 +1270,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (U.sheet === 'rec' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const sm = $('#i-sum'); if (sm) sm.innerHTML = recSummary(U.f); return; }
   if (el.dataset.g && U.f && U.f.list) { const w = U.f.list.find(x => x.key === el.dataset.g); if (w) w.bal = el.value; return; }
   if (el.dataset.f && U.f) {
     U.f[el.dataset.f] = el.value;

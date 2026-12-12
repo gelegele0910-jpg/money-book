@@ -45,7 +45,7 @@ let fail = 0;
       put('budgets', { id: 'total', amt: 1000 }); put('budgets', { id: 'c:c-x0', amt: 500 });
       put('quick', { id: 'q1', name: '超級長的快速記帳按鈕名稱二十字', kind: 'out', amt: 9876543.21, acc: 'a-long', cat: 'c-x0', o: 1 });
       for (let i = 0; i < 5; i++) put('quick', { id: 'q' + (i + 2), name: '早餐' + i, kind: 'out', amt: 75, acc: 'a-cash', cat: 'c-food', o: i + 2 });
-      put('rec', { id: 'r1', name: '超級長的每月固定支出名稱二十字', kind: 'out', amt: 9876543.21, acc: 'a-long', cat: 'c-x0', day: 31, from: '2099-01', o: 1 });
+      put('rec', { id: 'r1', name: '超級長的每月固定支出名稱二十字', kind: 'out', amt: 9876543.21, acc: 'a-long', cat: 'c-x0', day: 31, from: '2099-01', n: 24, paid: 3, o: 1 });
       render();
     });
     for (const [name, go] of SCENES) {

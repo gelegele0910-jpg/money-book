@@ -229,6 +229,63 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H5 多台裝置：自動記不重複、刪掉不復活、舊雲端不弄丟新清單、以後的新清單也會保留', bad);
   }
 
+  // H7 分期付款：已經繳了幾期、一期一期記、繳完最後一期就停、本本恭喜、設定頁顯示進度
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.click('[data-act="go"][data-v="settings"]'); await page.click('[data-act="rec-new"]');
+    await page.fill('#i-name', '手機'); await page.fill('#i-amt', '1500'); await page.selectOption('#i-day', '15');
+    await page.click('[data-act="i-mode"][data-k="inst"]');
+    const sum = () => page.textContent('#i-sum');
+    if (!/填好總共幾期/.test(await sum())) bad.push('還沒填期數的說明：' + await sum());
+    await page.fill('#i-n', '12'); await page.fill('#i-paid', '3');
+    if (!/從 1\/15 開始記第 4 期，2027\/9\/15 繳完第 12 期就停（每期 \$1,500，總共 \$18,000）/.test(await sum())) bad.push('說明：' + await sum());
+    for (const [n, p, msg] of [['', '0', '總共幾期'], ['12.5', '0', '總共幾期'], ['12', '-1', '0 或正整數'], ['12', '12', '已經全部繳完']]) {
+      await page.fill('#i-n', n); await page.fill('#i-paid', p); await page.click('[data-act="rec-save"]'); await toastHas(page, msg);
+    }
+    await page.fill('#i-n', '12'); await page.fill('#i-paid', '3');
+    await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    let row = await page.textContent('[data-act="rec-edit"]');
+    if (!/分期 3\/12 期 · 還剩 9 期/.test(row) || !/下次 1\/15/.test(row)) bad.push('設定頁：' + row);
+    // 3/20 打開：記了第 4、5、6 期
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 20)); await page.reload(); await page.waitForSelector('.hb');
+    let b = await book(page), ph = b.tx.filter(t => t.rec && !t.del).sort((x, y) => x.d < y.d ? -1 : 1);
+    if (ph.map(t => t.d + ' ' + t.note).join() !== ['2027-01-15 手機（第 4/12 期）', '2027-02-15 手機（第 5/12 期）', '2027-03-15 手機（第 6/12 期）'].join()) bad.push('3/20：' + ph.map(t => t.note));
+    await page.click('[data-act="go"][data-v="settings"]'); row = await page.textContent('[data-act="rec-edit"]');
+    if (!/分期 6\/12 期 · 還剩 6 期/.test(row) || !/下次 4\/15/.test(row)) bad.push('3/20 設定頁：' + row);
+    await page.click('[data-act="rec-edit"]');
+    if (await page.inputValue('#i-n') !== '12' || await page.inputValue('#i-paid') !== '3') bad.push('修改時帶出的期數不對');
+    if (!/下一期是第 7 期，2027\/9\/15 繳完第 12 期就停/.test(await sum())) bad.push('修改時的說明：' + await sum());
+    await page.keyboard.press('Escape'); await sheetOff(page);
+    // 9/15 當天打開：第 12 期記好，本本恭喜
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 9, 15)); await page.reload(); await page.waitForSelector('.hb');
+    if (!/繳完最後一期了/.test(await bub(page))) bad.push('最後一期沒有恭喜：' + await bub(page));
+    // 一年後：不再記
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2028, 9, 1)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page); ph = b.tx.filter(t => t.rec && !t.del);
+    if (ph.length !== 9 || ph.some(t => t.pi > 12) || Math.max(...ph.map(t => t.pi)) !== 12) bad.push('繳完後還在記：' + ph.length + ' 筆');
+    if (/繳完最後一期/.test(await bub(page))) bad.push('之後每次打開都恭喜');
+    await page.click('[data-act="go"][data-v="settings"]'); row = await page.textContent('[data-act="rec-edit"]');
+    if (!/已繳完 12 期/.test(row) || /下次/.test(row)) bad.push('繳完後設定頁：' + row);
+    // 繳完的排在後面；一般的固定支出照常
+    await page.evaluate(() => { put('rec', { id: 'zz', name: '房租', kind: 'out', amt: 1, acc: 'a-cash', cat: 'c-home', day: 1, from: '2028-10', o: 9 }); render(); });
+    const names = await page.$$eval('[data-act="rec-edit"] .mid > div:first-child', a => a.map(x => x.textContent));
+    if (names.join() !== '房租,手機') bad.push('排序：' + names);
+    // 分期改回每個月一直記（9/1 改）：不補記分期結束後那一年，從 9/15 開始照常記、沒有期數
+    await page.click('[data-act="rec-edit"]:has-text("手機")'); await page.click('[data-act="i-mode"][data-k="always"]');
+    await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    b = await book(page);
+    const r = b.rec.find(x => x.name === '手機');
+    if (r.n !== 0) bad.push('改回一直記：' + JSON.stringify(r));
+    if (b.tx.filter(t => t.rec === r.id && !t.del).length !== 9) bad.push('改回一直記時補記了分期結束後的月份');
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2028, 10, 20)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page);
+    const after = b.tx.filter(t => t.rec === r.id && !t.del && t.d > '2027-09-15').map(t => t.d + ' ' + t.note);
+    if (after.join() !== '2028-09-15 手機,2028-10-15 手機') bad.push('改回一直記之後：' + after);
+    await ctx.close();
+    result('H7 分期付款：已繳幾期、一期一期記、繳完就停並恭喜一次、進度與排序、檢查輸入', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
