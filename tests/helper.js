@@ -286,6 +286,47 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H7 分期付款：已繳幾期、一期一期記、繳完就停並恭喜一次、進度與排序、檢查輸入', bad);
   }
 
+  // H8 這個月還可以花：收入（含還沒入帳的固定收入）－固定支出（已扣＋還沒扣）－其他已花；轉帳不算；刪掉的那個月不算；分期結束不算
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 8));
+    await page.click('[data-act="guide-skip"]');
+    if (await page.$('.spend')) bad.push('什麼都沒有時也出現');
+    await page.evaluate(() => {
+      const R = (id, name, kind, amt, day, extra) => put('rec', Object.assign({ id, name, kind, amt, acc: 'a-bank', cat: kind === 'in' ? 'c-salary' : 'c-home', day, from: '2026-12', o: 1 }, extra || {}));
+      R('rent', '房租', 'out', 12000, 5); R('sal', '薪水', 'in', 38000, 10); R('ph', '手機費', 'out', 499, 20);
+      R('old', '舊分期', 'out', 1000, 25, { n: 2, paid: 0 });     // 12 月、1 月兩期 → 1 月還沒扣
+      R('done', '已結束分期', 'out', 777, 25, { n: 1, paid: 0 }); // 只有 12 月一期 → 1 月不算
+      R('gym', '健身房', 'out', 900, 3);                          // 1/3 已經記了但被刪掉 → 這個月不算
+      runRecurring();
+      put('tx', { id: 'r-gym-2027-01', del: 1 });
+      put('tx', { id: 'f1', kind: 'out', d: '2027-01-07', amt: 300, acc: 'a-cash', cat: 'c-food' });
+      put('tx', { id: 'b1', kind: 'in', d: '2027-01-02', amt: 500, acc: 'a-cash', cat: 'c-bonus' });
+      put('tx', { id: 't1', kind: 'tr', d: '2027-01-06', amt: 1000, acc: 'a-bank', to: 'a-cash' });
+      put('tx', { id: 'dec', kind: 'out', d: '2026-12-30', amt: 5000, acc: 'a-cash', cat: 'c-food' });
+      render();
+    });
+    const s = await page.evaluate(() => safeSpend());
+    const want = { inGot: 500, inSoon: 38000, fixGot: 12000, fixSoon: 1499, other: 300, left: 24701, days: 24, perDay: 1029 };
+    for (const k in want) if (s[k] !== want[k]) bad.push(`${k}=${s[k]}（應為 ${want[k]}）`);
+    if (s.soon.map(x => x.name).join() !== '薪水,手機費,舊分期') bad.push('還沒到的：' + s.soon.map(x => x.name));
+    const card = await page.textContent('.spend');
+    if (!/\$24,701/.test(card) || !/平均每天可以花 \$1,029（這個月還有 24 天）/.test(card)) bad.push('明細的卡片：' + card.slice(0, 80));
+    await page.click('.spend summary');
+    if (!/已入帳 \$500＋還沒入帳的固定收入 \$38,000/.test(card) || !/手機費1\/20/.test(card.replace(/\s/g, ''))) bad.push('怎麼算的：' + card);
+    await page.click('[data-act="go"][data-v="budget"]');
+    if (!(await page.$('.spend'))) bad.push('預算頁沒有');
+    await page.click('[data-act="mon"][data-d="-1"]');
+    if (await page.$('.spend')) bad.push('看上個月還出現');
+    // 超支
+    await page.evaluate(() => { put('tx', { id: 'big', kind: 'out', d: '2027-01-08', amt: 30000, acc: 'a-cash', cat: 'c-shop' }); U.month = mOf(dstr()); render(); });
+    if (!/已經超出 \$5,299/.test(await page.textContent('.spend'))) bad.push('超支：' + await page.textContent('.spend'));
+    // 沒有收入：提示怎麼設定
+    await page.evaluate(() => { for (const id of ['b1']) put('tx', { id, del: 1 }); put('rec', Object.assign({}, findRec('rec', 'sal'), { del: 1 })); render(); });
+    if (!/還不知道/.test(await page.textContent('.spend'))) bad.push('沒有收入：' + await page.textContent('.spend'));
+    await ctx.close();
+    result('H8 這個月還可以花：收入扣掉固定支出與已花、每天平均、還沒到的固定收支、超支與沒有收入', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
