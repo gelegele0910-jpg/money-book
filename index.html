@@ -1023,9 +1023,69 @@ function budRow(id, name, ic, sp) {
     (b > 0 ? `<div class="prog l${lv}"><i style="width:${Math.min(100, sp / b * 100).toFixed(1)}%"></i></div>` : '') +
     `<div class="st">${st}</div></div>`;
 }
+/* ================= 本本幫我分預算 ================= */
+const PLAN_DEFAULT = { 'c-food': 35, 'c-traffic': 10, 'c-shop': 15, 'c-daily': 10, 'c-home': 5, 'c-fun': 10, 'c-med': 5, 'c-edu': 5, 'c-other': 5 };
+/** 自己記的花費（不含固定收支自動記的、投資損益）依分類加總 */
+function flexSpend(m) {
+  const o = {};
+  for (const t of monthTx(m)) if (t.kind === 'out' && !t.rec && t.adj !== 'inv') o[t.cat] = r2((o[t.cat] || 0) + +t.amt);
+  return o;
+}
+/** 建議的分類預算：可以分配的＝收入－固定支出－轉去投資－先存起來，留 1 成備用，
+ *  依過去 3 個月（沒有就用這個月到目前、再沒有就用常見比例）的花費比例分給各分類，取到百位；
+ *  有固定支出的分類，預算再加上固定支出（預算的「已花」包含固定支出） */
+function planBudget() {
+  const m = mOf(dstr()), s = safeSpend(m);
+  const pool = r2(s.income - s.fixed - s.inv - s.save);
+  const reserve = pool > 0 ? Math.round(pool * 0.1 / 100) * 100 : 0, avail = Math.max(0, pool - reserve);
+  const list = cats('out'), w = {};
+  let src = '', months = 0;
+  for (let k = 1; k <= 3; k++) {
+    const sp = flexSpend(addMonth(m, -k)); if (!Object.keys(sp).length) continue;
+    months++; for (const id in sp) w[id] = (w[id] || 0) + sp[id];
+  }
+  const sum = o => list.reduce((a, c) => a + (o[c.id] || 0), 0);
+  if (sum(w) >= 1000) src = `過去 ${months} 個月的花費比例`;
+  else {
+    for (const k in w) delete w[k];
+    Object.assign(w, flexSpend(m));
+    if (sum(w) >= 1000) src = '這個月到目前的花費比例';
+    else { for (const k in w) delete w[k]; Object.assign(w, PLAN_DEFAULT); src = '常見的花費比例（記帳一陣子後會更準）'; }
+  }
+  const W = sum(w), fixed = {};
+  for (const x of recs()) if (x.kind === 'out' && /^\d{4}-\d{2}$/.test(x.from || '') && x.from <= m && !(recEnd(x) && m > recEnd(x))) fixed[x.cat] = r2((fixed[x.cat] || 0) + +x.amt);
+  const rows = list.map(c => {
+    const flex = W > 0 ? Math.floor(avail * (w[c.id] || 0) / W / 100) * 100 : 0;
+    return { id: c.id, name: c.name, ic: c.ic, flex, fixed: fixed[c.id] || 0, amt: flex > 0 ? r2(flex + (fixed[c.id] || 0)) : 0, now: budgetOf('c:' + c.id) };
+  });
+  return { pool, reserve, avail, src, rows };
+}
+function planUsed(f) {
+  return r2(f.rows.reduce((a, r) => { const v = String(r.v).trim() === '' ? 0 : calcAmt(r.v); return a + (v > 0 ? Math.max(0, v - r.fixed) : 0); }, 0));
+}
+function planFoot(f) {
+  const used = planUsed(f), left = r2(f.pool - used);
+  return left >= 0 ? `分給各分類 <b>${money(used)}</b>，備用 <b>${money(left)}</b>`
+    : `<span class="out">分配的比可以花的多了 ${money(-left)}，再調低一點</span>`;
+}
+function sPlan() {
+  const f = U.f;
+  const head = f.pool > 0
+    ? `<p class="muted gq">每個月可以分配 <b>${money(f.pool)}</b><br><small>收入－固定支出－轉去投資－先存起來</small></p>`
+    : `<p class="muted gq"><b class="out">收入扣掉固定支出、投資和先存起來，已經沒有可以分的了</b><br>可以先把「先存起來」調小，或等下個月薪水進來再分。</p>`;
+  return `<div class="gbig">${buddy('think')}</div><h2 class="gq">本本幫你分預算</h2>` + head +
+    `<p class="muted">照${h(f.src)}，先留 1 成當備用，其他分給各分類。數字可以自己改，空白＝不設。</p>` +
+    f.rows.map((r, i) => `<div class="bud"><div class="hd"><span class="nm">${h(r.ic || '')} ${h(r.name)}</span>` +
+      `<input class="txt" inputmode="decimal" data-pl="${i}" value="${h(r.v)}" placeholder="不設" aria-label="${h(r.name)}預算"></div>` +
+      `<div class="st">${[r.fixed ? `含固定支出 ${money(r.fixed)}` : '', r.now ? `現在 ${money(r.now)}` : ''].filter(Boolean).join(' · ')}</div></div>`).join('') +
+    `<p id="pl-foot">${planFoot(f)}</p>` +
+    `<div class="btns"><button class="btn pri" data-act="plan-apply" style="flex:1">套用這些預算</button><button class="btn" data-act="close">取消</button></div>` +
+    `<p class="muted">每月總預算不會改；已經有「這個月還可以花」管總數，可以不設。</p>`;
+}
+
 function vBudget() {
   const m = U.month, sp = catSpend(m), total = sums(monthTx(m)).out;
-  return monSwitch() + (m === mOf(dstr()) ? spendCard() : '') + banners(m) +
+  return monSwitch() + (m === mOf(dstr()) ? spendCard() + `<div class="btns"><button class="btn pri" data-act="plan" style="flex:1">📘 請本本幫我分預算</button></div>` : '') + banners(m) +
     `<div class="card"><h2>每月總預算</h2>${budRow('total', '整個月', '🎯', total)}</div>` +
     `<div class="card"><h2>分類預算</h2><p class="muted">每個月都一樣，空白就是不設。用到 8 成會提醒，超過會警告。</p>` +
     cats('out').map(c => budRow('c:' + c.id, c.name, c.ic, sp[c.id] || 0)).join('') + `</div>`;
@@ -1321,7 +1381,7 @@ function itemCheck(f) {
 
 /* ================= 繪製 ================= */
 const VIEWS = { list: vList, report: vReport, budget: vBudget, accounts: vAccounts, settings: vSettings };
-const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon, goal: sGoal };
+const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon, goal: sGoal, plan: sPlan };
 function keepFocus(fn) {
   const a = document.activeElement, key = a && a.dataset && (a.dataset.in || a.dataset.cfg);
   const sel = key && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
@@ -1460,6 +1520,18 @@ const ACT = {
     Object.assign(f, { kind: 'tr', acc: p ? p.id : f.acc, to: a.id, amt: b && b.amt ? String(b.amt) : '', note: '繳卡費' });
     openSheet('tx', f);
   },
+  plan() { const p = planBudget(); p.rows.forEach(r => { r.v = r.amt ? String(r.amt) : ''; }); openSheet('plan', p); },
+  'plan-apply'() {
+    const f = U.f, vals = [];
+    for (const r of f.rows) {
+      const t = String(r.v).trim(), v = t === '' ? 0 : calcAmt(t);
+      if (!(v >= 0) || v >= MAX_AMT) { toast(`${r.name}的金額看不懂，請再檢查一次`); return; }
+      vals.push([r, v]);
+    }
+    let n = 0;
+    for (const [r, v] of vals) { const id = 'c:' + r.id, old = budgetOf(id); if (old !== v) { put('budgets', { id, amt: v }); n++; } }
+    closeSheet(); toast(n ? `已套用，改了 ${n} 個分類的預算` : '預算沒有變');
+  },
   'goal-new'() { openSheet('goal', { id: '', name: '', amt: '', target: '' }); },
   'goal-edit'(el) { const g = findRec('goals', el.dataset.id); if (g && !g.del) openSheet('goal', { id: g.id, name: g.name, amt: String(g.amt), target: g.target > 0 ? String(g.target) : '' }); },
   'goal-save'() {
@@ -1597,6 +1669,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (U.sheet === 'plan' && el.dataset.pl && U.f) { const r = U.f.rows[+el.dataset.pl]; if (r) r.v = el.value; const ft = $('#pl-foot'); if (ft) ft.innerHTML = planFoot(U.f); return; }
   if (U.sheet === 'goal' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const gs = $('#g-sum'); if (gs) gs.textContent = goalSummary(U.f); return; }
   if (U.sheet === 'recon' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const pv = $('#r-prev'); if (pv) pv.innerHTML = reconPreview(U.f); return; }
   if (U.sheet === 'rec' && el.dataset.f && U.f) {

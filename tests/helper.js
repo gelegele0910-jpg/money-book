@@ -632,6 +632,65 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H12 卡費提醒：結帳日算帳單、前 5 天提醒、點一下記繳費、繳了不提醒、過了會問、銀行夠不夠、沒有結帳日', bad);
   }
 
+  // H13 本本幫我分預算：可以分配＝收入－固定－投資－先存，留 1 成備用，照過去花費比例分（不含固定支出），套用、清掉、看不懂、沒有可分的
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 3, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-inv', name: '投資', type: 'invest', init: 0, o: 3 });
+      put('rec', { id: 'rent', name: '房租', kind: 'out', amt: 10000, acc: 'a-bank', cat: 'c-home', day: 5, from: '2027-01', o: 1 });
+      put('rec', { id: 'etf', name: '定期定額', kind: 'tr', amt: 5000, acc: 'a-bank', to: 'a-inv', day: 6, from: '2027-01', o: 2 });
+      put('goals', { id: 'g1', name: '存錢', amt: 2000, from: '2027-03', o: 1 });
+      for (const m of ['01', '02']) {
+        put('tx', { id: 'f' + m, kind: 'out', d: `2027-${m}-10`, amt: 6000, acc: 'a-cash', cat: 'c-food' });
+        put('tx', { id: 's' + m, kind: 'out', d: `2027-${m}-11`, amt: 2000, acc: 'a-cash', cat: 'c-shop' });
+      }
+      put('tx', { id: 'inc', kind: 'in', d: '2027-03-01', amt: 40000, acc: 'a-bank', cat: 'c-salary' });
+      put('tx', { id: 'm1', kind: 'out', d: '2027-03-02', amt: 9999, acc: 'a-cash', cat: 'c-other' });  // 這個月的不影響比例（有過去的資料）
+      put('budgets', { id: 'c:c-fun', amt: 999 });
+      runRecurring(); render();
+    });
+    await page.click('[data-act="go"][data-v="budget"]');
+    await page.click('[data-act="plan"]');
+    const f = await page.evaluate(() => ({ pool: U.f.pool, reserve: U.f.reserve, src: U.f.src, rows: Object.fromEntries(U.f.rows.map(r => [r.id, r.v])) }));
+    if (f.pool !== 23000 || f.reserve !== 2300) bad.push('可以分配：' + JSON.stringify(f));
+    if (f.rows['c-food'] !== '15500' || f.rows['c-shop'] !== '5100' || f.rows['c-home'] !== '' || f.rows['c-fun'] !== '') bad.push('建議：' + JSON.stringify(f.rows));
+    if (!/過去 2 個月的花費比例/.test(f.src)) bad.push('來源：' + f.src);
+    let sh = await page.textContent('#sheet');
+    if (!/每個月可以分配 \$23,000/.test(sh) || !/現在 \$999/.test(sh)) bad.push('視窗：' + sh.slice(0, 160));
+    if (!/分給各分類 \$20,600，備用 \$2,400/.test(await page.textContent('#pl-foot'))) bad.push('合計：' + await page.textContent('#pl-foot'));
+    const idx = await page.evaluate(() => U.f.rows.findIndex(r => r.id === 'c-food'));
+    await page.fill(`[data-pl="${idx}"]`, '30000');
+    if (!/分配的比可以花的多了 \$12,100/.test(await page.textContent('#pl-foot'))) bad.push('超過：' + await page.textContent('#pl-foot'));
+    await page.fill(`[data-pl="${idx}"]`, 'abc');
+    await page.click('[data-act="plan-apply"]'); await toastHas(page, '餐飲的金額看不懂');
+    await page.fill(`[data-pl="${idx}"]`, '15000');
+    await page.click('[data-act="plan-apply"]'); await toastHas(page, '改了 3 個分類'); await sheetOff(page);
+    const bud = await page.evaluate(() => ({ food: budgetOf('c:c-food'), shop: budgetOf('c:c-shop'), fun: budgetOf('c:c-fun'), home: budgetOf('c:c-home') }));
+    if (bud.food !== 15000 || bud.shop !== 5100 || bud.fun !== 0 || bud.home !== 0) bad.push('套用後：' + JSON.stringify(bud));
+    // 有固定支出的分類：預算加上固定支出
+    await page.evaluate(() => { put('tx', { id: 'h1', kind: 'out', d: '2027-02-12', amt: 1000, acc: 'a-cash', cat: 'c-home' }); });
+    let home = await page.evaluate(() => planBudget().rows.find(r => r.id === 'c-home'));
+    if (!(home.flex > 0) || home.amt !== home.flex + 10000) bad.push('居家含固定支出：' + JSON.stringify(home));
+    // 看上個月沒有按鈕
+    await page.click('[data-act="mon"][data-d="-1"]');
+    if (await page.$('[data-act="plan"]')) bad.push('上個月也有按鈕');
+    await ctx.close();
+    // 沒有過去資料：用常見比例；沒有可以分的：提示
+    const p2 = await fresh(at(2027, 3, 10));
+    await p2.page.click('[data-act="guide-skip"]');
+    await p2.page.evaluate(() => { put('tx', { id: 'inc', kind: 'in', d: '2027-03-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    let q = await p2.page.evaluate(() => planBudget());
+    if (!/常見的花費比例/.test(q.src) || !(q.rows.find(r => r.id === 'c-food').amt > 0)) bad.push('常見比例：' + JSON.stringify(q.src));
+    await p2.page.evaluate(() => { put('goals', { id: 'g', name: '<b>x</b>', amt: 40000, from: '2027-03', o: 1 }); });
+    await p2.page.click('[data-act="go"][data-v="budget"]');
+    await p2.page.click('[data-act="plan"]');
+    if (!/已經沒有可以分的了/.test(await p2.page.textContent('#sheet'))) bad.push('沒有可以分的沒提示');
+    if (await p2.page.evaluate(() => U.f.rows.some(r => r.v))) bad.push('沒有可以分的還建議金額');
+    await p2.ctx.close();
+    result('H13 本本幫我分預算：扣掉固定、投資、先存後留 1 成備用、照過去比例分、含固定支出、套用與清掉、看不懂、沒有可分的', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
