@@ -23,6 +23,9 @@ const SCENES = [
   ['對帳視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('.row'); await p.click('#sheet [data-act="acc-recon"]'); await p.fill('#r-act', '12345678'); }],
   ['固定轉帳視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="rec-new"]'); await p.click('[data-act="i-kind"][data-k="tr"]'); await p.click('[data-act="i-vary"][data-k="1"]'); }],
   ['本本問金額', async p => { await p.evaluate(() => { put('tx', { id: 'vary-x', kind: 'tr', d: dstr(), amt: 5000, acc: 'a-bank', to: 'a-cash', note: '永豐銀行定期定額投資扣款', rec: 'x', vary: 1 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); }],
+  ['存錢目標視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="goal-new"]'); await p.fill('#g-name', '卡費緩衝'); await p.fill('#g-amt', '2000'); await p.fill('#g-tg', '8000'); }],
+  ['信用卡視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('[data-act="acc-new"]'); await p.click('[data-act="f-type"][data-k="card"]'); }],
+  ['卡費提醒', async p => { await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 2); put('accounts', { id: 'a-cc', name: '玉山信用卡', type: 'card', init: -12345, o: 9, due: d.getDate(), pay: 'a-bank' }); put('goals', { id: 'g-x', name: '卡費緩衝', amt: 2000, target: 8000, from: mOf(dstr()), o: 1 }); render(); }); await p.click('[data-act="go"][data-v="accounts"]'); }],
   ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
 ];
 

@@ -354,7 +354,7 @@ function newBook() {
       { id: 'a-bank', name: '銀行', type: 'bank', init: 0, o: 2, u: 1 }
     ],
     cats: DEFAULT_CATS.map((c, i) => ({ id: 'c-' + c[0], kind: c[1], ic: c[2], name: c[3], o: i + 1, u: 1 })),
-    tx: [], budgets: [], quick: [], rec: []
+    tx: [], budgets: [], quick: [], rec: [], goals: []
   };
 }
 
@@ -647,7 +647,7 @@ function runRecurring() {
 const isInvAcc = id => ((findRec('accounts', id) || {}).type === 'invest');
 /** 轉帳對「可以花的錢」的影響：轉進投資帳戶＝這筆錢不能花（+），從投資帳戶轉出來＝可以花（-），其他轉帳 0 */
 const invFlow = t => t.kind === 'tr' ? (isInvAcc(t.to) && !isInvAcc(t.acc) ? +t.amt : isInvAcc(t.acc) && !isInvAcc(t.to) ? -t.amt : 0) : 0;
-function safeSpend(m = mOf(dstr())) {
+function safeBase(m) {
   const r = { inGot: 0, inSoon: 0, fixGot: 0, fixSoon: 0, invGot: 0, invSoon: 0, other: 0, soon: [] };
   for (const t of monthTx(m)) {
     if (t.adj === 'inv') continue;
@@ -666,22 +666,115 @@ function safeSpend(m = mOf(dstr())) {
   for (const k of ['inGot', 'inSoon', 'fixGot', 'fixSoon', 'invGot', 'invSoon', 'other']) r[k] = r2(r[k]);
   r.income = r2(r.inGot + r.inSoon); r.fixed = r2(r.fixGot + r.fixSoon); r.inv = r2(r.invGot + r.invSoon);
   r.left = r2(r.income - r.fixed - r.inv - r.other);
+  return r;
+}
+function safeSpend(m = mOf(dstr())) {
+  const r = safeBase(m);
+  // 每月先存起來：這個月要存的先扣掉
+  r.saveList = goalPlan().month[m] || [];
+  r.save = r2(r.saveList.reduce((a, x) => a + x.amt, 0));
+  r.left = r2(r.left - r.save);
   const today = new Date(), days = m === mOf(dstr()) ? dim(m) - today.getDate() + 1 : 0;
   r.days = days; r.perDay = days > 0 && r.left > 0 ? Math.floor(r.left / days) : 0;
   return r;
 }
+/* ================= 每月先存起來 ================= */
+const goals = () => live('goals').sort(byO);
+/** 從最早的目標開始一個月一個月算：
+ *  每個月要存的＝還沒存到的目標各自的每月金額（最後一個月只存到剛好）；
+ *  過完的月份，月底沒超支的部分才算存到（先存的先分）；存到目標就停。
+ *  回傳 st[目標id] = {saved 已經存到, done 存到的月份}、month[月份] = 這個月要存的 [{id, name, amt}] */
+function goalPlan() {
+  const gs = goals().filter(g => /^\d{4}-\d{2}$/.test(g.from || '') && amtOk(+g.amt));
+  const st = {}, month = {}, cur = mOf(dstr());
+  for (const g of gs) st[g.id] = { saved: 0, done: '' };
+  if (!gs.length) return { st, month };
+  let m = gs.reduce((a, g) => g.from < a ? g.from : a, cur);
+  for (let i = 0; m <= cur && i < 240; m = addMonth(m, 1), i++) {
+    month[m] = gs.filter(g => g.from <= m && !st[g.id].done)
+      .map(g => ({ id: g.id, name: g.name, amt: g.target > 0 ? Math.min(+g.amt, r2(g.target - st[g.id].saved)) : +g.amt }));
+    if (m === cur) break;
+    let pool = Math.max(0, safeBase(m).left);
+    for (const x of month[m]) {
+      const v = Math.min(x.amt, pool), g = gs.find(y => y.id === x.id), s = st[x.id];
+      pool = r2(pool - v); s.saved = r2(s.saved + v);
+      if (g.target > 0 && s.saved >= g.target) s.done = m;
+    }
+  }
+  return { st, month };
+}
+/** 設定頁的一行說明 */
+function goalLine(g, gp) {
+  const s = gp.st[g.id] || { saved: 0 }, now = ((gp.month[mOf(dstr())] || []).find(x => x.id === g.id) || {}).amt || 0;
+  if (s.done) return `已經存到 ${money(g.target)} 🎉（${s.done.replace('-', '/')}）`;
+  if (!(g.target > 0)) return `每月 ${money(g.amt)} · 已經存了 ${money(s.saved)}${now ? `，這個月再存 ${money(now)}` : ''}`;
+  const left = Math.max(0, r2(g.target - s.saved)), n = Math.ceil(left / g.amt);
+  return `每月 ${money(g.amt)} · 已存 ${money(s.saved)} / ${money(g.target)}${n ? ` · 大約再 ${n} 個月` : ''}`;
+}
+
+/* ================= 卡費提醒 ================= */
+const dayIn = (m, d) => `${m}-${pad(Math.min(d, dim(m)))}`;
+const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+const addDays = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
+function balAt(id, d) {
+  const a = findRec('accounts', id); let v = Number(a && a.init) || 0;
+  for (const t of allTx()) {
+    if (t.d > d) continue;
+    if (t.kind === 'in' && t.acc === id) v += +t.amt;
+    if ((t.kind === 'out' || t.kind === 'tr') && t.acc === id) v -= +t.amt;
+    if (t.kind === 'tr' && t.to === id) v += +t.amt;
+  }
+  return r2(v);
+}
+const paidTo = (id, from, to) => r2(allTx().filter(t => t.kind === 'tr' && t.to === id && t.d > from && t.d <= to).reduce((a, t) => a + +t.amt, 0));
+/** 信用卡這一期的卡費：有結帳日＝結帳日那天欠的－之後繳的；沒有結帳日＝現在欠的（繳款日前 20 天內繳過就當作繳了）。
+ *  回傳 {due 繳款日, amt 還要繳, days 還有幾天（負數＝過了）}；沒設定繳款日回傳 null */
+function cardBill(a, today = dstr()) {
+  if (!a || a.del || a.type !== 'card' || !(a.due > 0)) return null;
+  const cm = mOf(today), cycles = [-1, 0, 1].map(k => dayIn(addMonth(cm, k), a.due));
+  for (const due of cycles) {
+    let amt;
+    if (a.cut > 0) {
+      let cut = dayIn(mOf(due), a.cut); if (cut >= due) cut = dayIn(addMonth(mOf(due), -1), a.cut);
+      amt = Math.max(0, r2(-balAt(a.id, cut) - paidTo(a.id, cut, today)));
+    } else {
+      amt = paidTo(a.id, addDays(due, -20), today) > 0 ? 0 : Math.max(0, r2(-balAt(a.id, today)));
+    }
+    const days = dayDiff(today, due);
+    if (days < -7) continue;               // 過了一週以上的不再提
+    if (days < 0 && !amt) continue;        // 過了而且繳了
+    return { due, amt, days };
+  }
+  return null;
+}
+const cardBills = () => accs().map(a => ({ a, b: cardBill(a) })).filter(x => x.b);
+const payAcc = a => { const p = findRec('accounts', a.pay); return p && !p.del ? p : accs().find(x => x.type !== 'card') || accs()[0]; };
+function billWhen(b) { return b.days > 0 ? `還有 ${b.days} 天` : b.days === 0 ? '今天要繳' : `已經過了 ${-b.days} 天，繳了嗎？`; }
+function cardPrepCard() {
+  const list = cardBills().filter(x => x.b.amt > 0);
+  if (!list.length) return '';
+  const bal = balances();
+  return `<div class="card"><h2>💳 卡費準備好了嗎？</h2>` + list.map(({ a, b }) => {
+    const p = payAcc(a), have = p ? bal[p.id] || 0 : 0, after = r2(have - b.amt);
+    return `<div class="setrow"><span class="nm">${h(a.name)}<small>${md(b.due)} 要繳 · ${billWhen(b)}</small></span><span class="out">${money(b.amt)}</span></div>` +
+      (p ? `<p class="muted">${h(p.name)} 現在 ${money(have)}，${after >= 0 ? `繳完還剩 <b>${money(after)}</b>` : `<b class="out">不夠繳，還差 ${money(-after)}</b>`}</p>` : '') +
+      `<div class="btns"><button class="btn" data-act="card-pay" data-id="${h(a.id)}">記一筆繳卡費</button></div>`;
+  }).join('') + `</div>`;
+}
+
 function spendCard() {
   const s = safeSpend();
-  if (!s.income && !s.fixed && !s.other && !s.inv) return '';
+  if (!s.income && !s.fixed && !s.other && !s.inv && !s.save) return '';
   const head = !s.income
     ? `<div class="spend-v">還不知道</div><p class="muted">記下這個月的收入，或在「設定 → 每月固定收支」加上薪水，就能算出還可以花多少。</p>`
     : s.left >= 0
-      ? `<div class="spend-v in">${money(s.left)}</div><p class="muted">平均每天可以花 <b>${money(s.perDay)}</b>（這個月還有 ${s.days} 天）</p>`
+      ? `<div class="spend-v in">${money(s.left)}</div><p class="muted">平均每天可以花 <b>${money(s.perDay)}</b>（這個月還有 ${s.days} 天）${s.save ? `<br>🐷 已經先扣掉要存的 ${money(s.save)}` : ''}</p>`
       : `<div class="spend-v out">已經超出 ${money(-s.left)}</div><p class="muted">這個月的收入不夠付固定支出和已經花的錢，接下來要省一點喔</p>`;
   const line = (k, v, sign, cls) => `<div class="setrow"><span class="nm">${k}</span><span class="${cls || ''}">${sign}${money(v)}</span></div>`;
   return `<div class="card spend"><h2>💰 這個月還可以花</h2>${head}<details class="help"><summary class="muted">怎麼算的？</summary>` +
     line(`收入<small>已入帳 ${money(s.inGot)}＋還沒入帳的固定收入 ${money(s.inSoon)}</small>`, s.income, '', 'in') +
     line(`固定支出<small>已經扣 ${money(s.fixGot)}＋還沒扣 ${money(s.fixSoon)}</small>`, s.fixed, '－', 'out') +
+    (s.save ? line(`先存起來<small>${s.saveList.map(x => h(x.name)).join('、')}</small>`, s.save, '－', 'out') : '') +
     (s.inv ? line(`轉去投資<small>已轉 ${money(s.invGot)}＋還沒轉 ${money(s.invSoon)}</small>`, Math.abs(s.inv), s.inv < 0 ? '＋' : '－', s.inv < 0 ? 'in' : 'out') : '') +
     line('其他已經花掉的', s.other, '－', 'out') +
     line('<b>還可以花</b>', Math.abs(s.left), s.left < 0 ? '－' : '＝', s.left < 0 ? 'out' : 'in') +
@@ -721,6 +814,19 @@ function helperHtml() {
     sub += `${sub ? '<br>' : ''}🔔 <b>${h(t.note)} ${money(t.amt)}</b>（${md(t.d)}）的金額對嗎？` +
       `<span class="qk"><button class="mini" data-act="vary-ok" data-id="${h(t.id)}">對，沒錯</button><button class="mini add" data-act="tx-edit" data-id="${h(t.id)}">改金額</button></span>` +
       (pend.length > 1 ? `　還有 ${pend.length - 1} 筆要確認` : '');
+  }
+  // 存到目標了
+  const gp = goalPlan(), gd = goals().find(g => g.target > 0 && !g.cheered && (gp.st[g.id] || {}).done);
+  if (gd && !(just && !just.del)) {
+    mood = 'joy';
+    sub += `${sub ? '<br>' : ''}🎉 「${h(gd.name)}」存到 <b>${money(gd.target)}</b> 了！以後不會再先扣這筆。<span class="qk"><button class="mini" data-act="goal-ok" data-id="${h(gd.id)}">太好了</button></span>`;
+  }
+  // 卡費：繳款日前 5 天開始提醒
+  const bill = cardBills().find(x => x.b.amt > 0 && x.b.days <= 5);
+  if (bill && !(just && !just.del)) {
+    if (mood !== 'joy') mood = 'alert';
+    sub += `${sub ? '<br>' : ''}💳 <b>${h(bill.a.name)} 卡費 ${money(bill.b.amt)}</b>　${md(bill.b.due)} 要繳（${billWhen(bill.b)}）` +
+      `<span class="qk"><button class="mini" data-act="card-pay" data-id="${h(bill.a.id)}">記一筆繳費</button></span>`;
   }
   const qs = quicks();
   const hint = qs.length ? '點一下就記好，長按可以先改金額' : '把常買的東西設成按鈕，以後點一下就記好';
@@ -929,11 +1035,12 @@ function vBudget() {
 function vAccounts() {
   const bal = balances(), list = accs();
   const total = list.reduce((a, x) => a + (bal[x.id] || 0), 0);
-  return `<div class="card"><h2>淨資產</h2><div class="tiles">${tile('所有帳戶加起來', signed(r2(total)), total < 0 ? 'out' : '')}</div></div>` +
+  return `<div class="card"><h2>淨資產</h2><div class="tiles">${tile('所有帳戶加起來', signed(r2(total)), total < 0 ? 'out' : '')}</div></div>` + cardPrepCard() +
     `<div class="list">` + list.map(a => {
       const t = ACC_TYPES[a.type] || ACC_TYPES.other, v = bal[a.id] || 0;
+      const due = a.type === 'card' && a.due > 0 ? ` · 每月 ${a.due >= 31 ? '月底' : a.due + ' 號'}繳` : '';
       return `<button class="row" data-act="acc-edit" data-id="${h(a.id)}"><span class="em" aria-hidden="true">${t[0]}</span>` +
-        `<span class="mid"><div>${h(a.name)}</div><div class="muted">${t[1]}</div></span>` +
+        `<span class="mid"><div>${h(a.name)}</div><div class="muted">${t[1]}${due}</div></span>` +
         `<span class="amt ${v < 0 ? 'out' : ''}">${v < 0 ? '-' : ''}${money(Math.abs(v))}</span></button>`;
     }).join('') + `</div>` +
     `<div class="btns"><button class="btn" data-act="acc-new">＋ 新增帳戶</button><button class="btn pri" data-act="tr-new">🔁 轉帳</button></div>` +
@@ -963,6 +1070,11 @@ function vSettings() {
         `<span class="amt ${tr ? '' : r.kind === 'in' ? 'in' : 'out'}">${tr ? '' : r.kind === 'in' ? '+' : '-'}${money(r.amt)}</span></button>`;
     }).join('') : '<p class="muted">還沒有固定收支</p>') +
     `<div class="btns"><button class="btn" data-act="rec-new">＋ 新增固定收支</button></div></div>` +
+
+    `<div class="card"><h2>🐷 每月先存起來</h2><p class="muted">設定每個月想先存多少，「這個月還可以花」會先扣掉。月底沒有超支，就算存到了。</p>` +
+    (goals().length ? (gp => goals().map(g => `<button class="row" data-act="goal-edit" data-id="${h(g.id)}"><span class="em" aria-hidden="true">${(gp.st[g.id] || {}).done ? '🎉' : '🐷'}</span>` +
+      `<span class="mid"><div>${h(g.name)}</div><div class="muted">${goalLine(g, gp)}</div></span></button>`).join(''))(goalPlan()) : '<p class="muted">還沒有存錢目標</p>') +
+    `<div class="btns"><button class="btn" data-act="goal-new">＋ 新增存錢目標</button></div></div>` +
 
     `<div class="card"><h2>分類</h2><h3>支出</h3>${catList('out')}<h3>收入</h3>${catList('in')}` +
     `<div class="btns"><button class="btn" data-act="cat-new" data-k="out">＋ 支出分類</button><button class="btn" data-act="cat-new" data-k="in">＋ 收入分類</button></div></div>` +
@@ -1027,6 +1139,12 @@ function sAcc() {
       `<button class="chip${f.type === k ? ' on' : ''}" data-act="f-type" data-k="${k}">${ACC_TYPES[k][0]} ${ACC_TYPES[k][1]}</button>`).join('') + `</div>` +
     `<label class="f" for="a-init">期初餘額（開始記帳時帳戶裡有多少；信用卡欠款填負數）</label>` +
     `<input class="txt" id="a-init" data-f="init" inputmode="decimal" value="${h(f.init)}" placeholder="0">` +
+    (f.type === 'card' ? `<h3>💳 卡費提醒</h3><div class="two"><div><label class="f" for="a-due">每月幾號繳卡費</label><select class="txt" id="a-due" data-f="due">` +
+      `<option value="">不用提醒</option>` + Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}"${+f.due === d ? ' selected' : ''}>${d === 31 ? '月底' : d + ' 號'}</option>`).join('') + `</select></div>` +
+      `<div><label class="f" for="a-cut">結帳日（帳單上有寫）</label><select class="txt" id="a-cut" data-f="cut"><option value="">不知道</option>` +
+      Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}"${+f.cut === d ? ' selected' : ''}>${d === 31 ? '月底' : d + ' 號'}</option>`).join('') + `</select></div></div>` +
+      `<label class="f" for="a-pay">從哪個帳戶繳</label><select class="txt" id="a-pay" data-f="pay">${accs().filter(a => a.id !== f.id && a.type !== 'card').map(a => `<option value="${h(a.id)}"${a.id === f.pay ? ' selected' : ''}>${h(a.name)}</option>`).join('')}</select>` +
+      `<p class="muted">繳款日前 5 天，本本會提醒你要繳多少。填了結帳日，會算出這一期帳單的金額；不知道的話，用現在欠的金額。</p>` : '') +
     `<div class="btns"><button class="btn pri" data-act="acc-save">儲存</button>` +
     (f.id ? `<button class="btn" data-act="acc-recon" data-id="${h(f.id)}">⚖️ 對帳</button><button class="btn" data-act="acc-filter" data-id="${h(f.id)}">看明細</button>` +
       `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="acc-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
@@ -1073,6 +1191,27 @@ function sRecon() {
     `<p class="muted" id="r-prev" aria-live="polite">${reconPreview(f)}</p>` +
     `<div class="btns"><button class="btn pri" data-act="recon-save" style="flex:1">補記差額</button><button class="btn" data-act="close">取消</button></div>` +
     `<p class="muted">${a.type === 'invest' ? '投資的漲跌會記成「投資損益」，不會算進「這個月還可以花」。' : '不用想起每一筆花了什麼，差額會記成今天的一筆，備註寫「對帳」。'}</p>`;
+}
+function goalSummary(f) {
+  const amt = calcAmt(f.amt), tg = String(f.target || '').trim() === '' ? 0 : calcAmt(f.target);
+  if (!amtOk(amt)) return '填好每個月想先存多少。';
+  if (!tg) return `每個月先存 ${money(amt)}，一直存下去。`;
+  if (!amtOk(tg)) return '目標金額看不懂，請再檢查一次。';
+  const g = f.id && findRec('goals', f.id), saved = g ? ((goalPlan().st[g.id] || {}).saved || 0) : 0;
+  const n = Math.ceil(Math.max(0, tg - saved) / amt), end = addMonth(mOf(dstr()), Math.max(0, n - 1));
+  return n ? `每個月先存 ${money(amt)}，大約 ${n} 個月後（${end.replace('-', '/')}）存到 ${money(tg)}，之後就不再扣。` : `已經存到 ${money(tg)} 了！`;
+}
+function sGoal() {
+  const f = U.f;
+  return `<h2>${f.id ? '修改存錢目標' : '新增存錢目標'}</h2>` +
+    `<label class="f" for="g-name">名稱</label><input class="txt" id="g-name" data-f="name" maxlength="20" value="${h(f.name)}" placeholder="例如：卡費緩衝、旅行">` +
+    `<div class="two"><div><label class="f" for="g-amt">每個月先存</label><input class="txt" id="g-amt" data-f="amt" inputmode="decimal" value="${h(f.amt)}" placeholder="例如：2000"></div>` +
+    `<div><label class="f" for="g-tg">目標金額（可以不填）</label><input class="txt" id="g-tg" data-f="target" inputmode="decimal" value="${h(f.target)}" placeholder="不填＝一直存"></div></div>` +
+    `<p class="muted" id="g-sum">${goalSummary(f)}</p>` +
+    `<div class="btns"><button class="btn pri" data-act="goal-save">儲存</button>` +
+    (f.id ? `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="goal-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
+    `<button class="btn" data-act="close">取消</button></div>` +
+    `<p class="muted">存的錢可以留在銀行。想分開放的話，新增一個「儲蓄」帳戶，每個月用轉帳轉過去。</p>`;
 }
 function sCat() {
   const f = U.f;
@@ -1182,7 +1321,7 @@ function itemCheck(f) {
 
 /* ================= 繪製 ================= */
 const VIEWS = { list: vList, report: vReport, budget: vBudget, accounts: vAccounts, settings: vSettings };
-const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon };
+const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon, goal: sGoal };
 function keepFocus(fn) {
   const a = document.activeElement, key = a && a.dataset && (a.dataset.in || a.dataset.cfg);
   const sel = key && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
@@ -1277,14 +1416,23 @@ const ACT = {
     closeSheet(); toast('已刪除');
   },
 
-  'acc-new'() { openSheet('acc', { id: '', name: '', type: 'bank', init: '' }); },
-  'acc-edit'(el) { const a = findRec('accounts', el.dataset.id); if (a) openSheet('acc', { id: a.id, name: a.name, type: a.type || 'other', init: String(a.init || 0) }); },
+  'acc-new'() { openSheet('acc', { id: '', name: '', type: 'bank', init: '', due: '', cut: '', pay: '' }); },
+  'acc-edit'(el) { const a = findRec('accounts', el.dataset.id); if (a) openSheet('acc', { id: a.id, name: a.name, type: a.type || 'other', init: String(a.init || 0), due: a.due ? String(a.due) : '', cut: a.cut ? String(a.cut) : '', pay: a.pay || '' }); },
   'acc-save'() {
     const f = U.f, name = f.name.trim().slice(0, 20), init = String(f.init).trim() === '' ? 0 : calcAmt(f.init);
     if (!name) { toast('請輸入帳戶名稱'); return; }
     if (!isFinite(init) || Math.abs(init) >= MAX_AMT) { toast('期初餘額看不懂，請再檢查一次'); return; }
     const old = f.id && findRec('accounts', f.id);
-    put('accounts', Object.assign({}, old || { id: 'a-' + uid(), o: Math.max(0, ...B.accounts.map(a => a.o || 0)) + 1 }, { name, type: f.type, init }));
+    const acc = Object.assign({}, old || { id: 'a-' + uid(), o: Math.max(0, ...B.accounts.map(a => a.o || 0)) + 1 }, { name, type: f.type, init });
+    delete acc.due; delete acc.cut; delete acc.pay;
+    if (f.type === 'card') {
+      const day = v => { const n = parseInt(v, 10); return n >= 1 && n <= 31 ? n : 0; };
+      if (day(f.due)) acc.due = day(f.due);
+      if (day(f.cut)) acc.cut = day(f.cut);
+      const p = f.pay || ($('#a-pay') || {}).value;
+      if (acc.due && findRec('accounts', p)) acc.pay = p;
+    }
+    put('accounts', acc);
     closeSheet(); toast('已儲存');
   },
   'acc-del'() {
@@ -1306,6 +1454,31 @@ const ACT = {
     U.month = mOf(p.rec.d); render();
     toast(`已補記 ${money(p.rec.amt)}，現在跟實際一樣了`);
   },
+  'card-pay'(el) {
+    const a = findRec('accounts', el.dataset.id); if (!a || a.del) return;
+    const b = cardBill(a), p = payAcc(a), f = txForm();
+    Object.assign(f, { kind: 'tr', acc: p ? p.id : f.acc, to: a.id, amt: b && b.amt ? String(b.amt) : '', note: '繳卡費' });
+    openSheet('tx', f);
+  },
+  'goal-new'() { openSheet('goal', { id: '', name: '', amt: '', target: '' }); },
+  'goal-edit'(el) { const g = findRec('goals', el.dataset.id); if (g && !g.del) openSheet('goal', { id: g.id, name: g.name, amt: String(g.amt), target: g.target > 0 ? String(g.target) : '' }); },
+  'goal-save'() {
+    const f = U.f, name = f.name.trim().slice(0, 20), amt = calcAmt(f.amt), tgs = String(f.target || '').trim(), target = tgs === '' ? 0 : calcAmt(tgs);
+    if (!name) { toast('請輸入名稱'); return; }
+    if (!amtOk(amt)) { toast(f.amt.trim() ? '每個月的金額看不懂，請再檢查一次' : '請輸入每個月想先存多少'); return; }
+    if (tgs && !amtOk(target)) { toast('目標金額看不懂，請再檢查一次'); return; }
+    const old = f.id && findRec('goals', f.id);
+    const g = Object.assign({}, old || { id: 'g-' + uid(), from: mOf(dstr()), o: Math.max(0, ...B.goals.map(x => x.o || 0)) + 1 }, { name, amt });
+    if (target) g.target = target; else delete g.target;
+    if (!old || old.target !== g.target) delete g.cheered;
+    put('goals', g);
+    closeSheet(); toast(old ? '已儲存' : `好的！這個月起先存 ${money(amt)}`);
+  },
+  'goal-del'() {
+    if (U.arm !== 'del') { U.arm = 'del'; renderSheet(); return; }
+    put('goals', Object.assign({}, findRec('goals', U.f.id), { del: 1 })); closeSheet(); toast('已刪除');
+  },
+  'goal-ok'(el) { const g = findRec('goals', el.dataset.id); if (g) { put('goals', Object.assign({}, g, { cheered: 1 })); render(); } },
   'acc-filter'(el) { U.acc = el.dataset.id; U.q = ''; U.view = 'list'; if (U.sheet) closeSheet(); else render(); },
 
   'cat-new'(el) { openSheet('cat', { id: '', kind: el.dataset.k, name: '', ic: '' }); },
@@ -1424,6 +1597,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (U.sheet === 'goal' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const gs = $('#g-sum'); if (gs) gs.textContent = goalSummary(U.f); return; }
   if (U.sheet === 'recon' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const pv = $('#r-prev'); if (pv) pv.innerHTML = reconPreview(U.f); return; }
   if (U.sheet === 'rec' && el.dataset.f && U.f) {
     U.f[el.dataset.f] = el.value;

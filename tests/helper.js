@@ -499,6 +499,139 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H10 固定轉帳與金額會變動：自動轉到投資帳戶並先從還可以花扣掉（只扣一次）、本本問金額（改金額／對，沒錯）、改自動紀錄保留 🔁', bad);
   }
 
+  // H11 每月先存起來：先從還可以花扣掉、月底沒超支才算存到（超支只算存到一部分）、存到目標就停並恭喜一次、沒有目標一直存
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => { put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click('[data-act="goal-new"]');
+    await page.click('[data-act="goal-save"]'); await toastHas(page, '請輸入名稱');
+    await page.fill('#g-name', '卡費緩衝');
+    await page.click('[data-act="goal-save"]'); await toastHas(page, '請輸入每個月想先存多少');
+    await page.fill('#g-amt', '2000'); await page.fill('#g-tg', '5000');
+    if (!/大約 3 個月後（2027\/03）存到 \$5,000/.test(await page.textContent('#g-sum'))) bad.push('摘要：' + await page.textContent('#g-sum'));
+    await page.click('[data-act="goal-save"]'); await toastHas(page, '這個月起先存 $2,000'); await sheetOff(page);
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.save !== 2000 || ss.left !== 28000) bad.push('1 月：' + JSON.stringify({ save: ss.save, left: ss.left }));
+    if (!/已存 \$0 \/ \$5,000 · 大約再 3 個月/.test(await page.textContent('#main'))) bad.push('設定頁進度（1 月）');
+    await page.click('[data-act="go"][data-v="list"]');
+    let card = await page.textContent('.spend');
+    if (!/\$28,000/.test(card) || !/已經先扣掉要存的 \$2,000/.test(card)) bad.push('卡片：' + card.slice(0, 120));
+    await page.click('.spend summary');
+    if (!/先存起來卡費緩衝－\$2,000/.test((await page.textContent('.spend')).replace(/\s/g, ''))) bad.push('怎麼算的沒有先存起來');
+    // 2 月：1 月沒超支 → 存到 2000；2 月薪水 30000、花 29000 → 只剩 1000 → 超支
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 10)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => { put('tx', { id: 's2', kind: 'in', d: '2027-02-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); put('tx', { id: 'o2', kind: 'out', d: '2027-02-05', amt: 29000, acc: 'a-bank', cat: 'c-shop' }); });
+    ss = await page.evaluate(() => safeSpend());
+    if (ss.save !== 2000 || ss.left !== -1000) bad.push('2 月：' + JSON.stringify({ save: ss.save, left: ss.left }));
+    let st = await page.evaluate(() => goalPlan().st);
+    if (Object.values(st)[0].saved !== 2000) bad.push('1 月存到：' + JSON.stringify(st));
+    // 3 月：2 月只存到 1000 → 共 3000；3 月只要再存 2000
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 5)); await page.reload(); await page.waitForSelector('.hb');
+    st = await page.evaluate(() => goalPlan().st);
+    if (Object.values(st)[0].saved !== 3000) bad.push('2 月超支只算存到 1000：' + JSON.stringify(st));
+    await page.evaluate(() => put('tx', { id: 's3', kind: 'in', d: '2027-03-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }));
+    if ((await page.evaluate(() => safeSpend().save)) !== 2000) bad.push('3 月要存 2000');
+    // 4 月：存到 5000 → 不再扣，本本恭喜一次
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 4, 2)); await page.reload(); await page.waitForSelector('.hb');
+    st = await page.evaluate(() => goalPlan().st);
+    const g = Object.values(st)[0];
+    if (g.saved !== 5000 || g.done !== '2027-03') bad.push('存到目標：' + JSON.stringify(g));
+    if ((await page.evaluate(() => safeSpend().save)) !== 0) bad.push('存到後還在扣');
+    if (!/「卡費緩衝」存到 \$5,000 了/.test(await bub(page))) bad.push('沒恭喜：' + await bub(page));
+    await page.click('[data-act="goal-ok"]');
+    if (/存到 \$5,000 了/.test(await bub(page))) bad.push('按了太好了還在');
+    await page.reload(); await page.waitForSelector('.hb');
+    if (/存到 \$5,000 了/.test(await bub(page))) bad.push('重新整理後又恭喜一次');
+    await page.click('[data-act="go"][data-v="settings"]');
+    if (!/已經存到 \$5,000 🎉（2027\/03）/.test(await page.textContent('#main'))) bad.push('設定頁沒寫存到了');
+    // 沒有目標：一直存
+    await page.click('[data-act="goal-new"]');
+    await page.fill('#g-name', '<b>旅行</b>'); await page.fill('#g-amt', '500');
+    if (!/一直存下去/.test(await page.textContent('#g-sum'))) bad.push('沒有目標的摘要');
+    await page.click('[data-act="goal-save"]'); await sheetOff(page);
+    if (await page.$('#main .row b')) bad.push('名字沒有跳脫');
+    if ((await page.evaluate(() => safeSpend().save)) !== 500) bad.push('沒有目標的每月 500');
+    // 刪除
+    await page.click('[data-act="goal-edit"]:has-text("旅行")');
+    await page.click('[data-act="goal-del"]'); await page.click('[data-act="goal-del"]'); await sheetOff(page);
+    if ((await page.evaluate(() => safeSpend().save)) !== 0) bad.push('刪掉後還在扣');
+    await ctx.close();
+    result('H11 每月先存起來：先扣掉、月底沒超支才算存到、存到目標就停並恭喜一次、沒有目標一直存、刪除', bad);
+  }
+
+  // H12 卡費提醒：結帳日算出這一期帳單、繳款日前 5 天提醒、點一下記繳費轉帳、繳了就不提醒、過了還沒繳會問、帳戶頁算銀行夠不夠
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 14));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => { put('accounts', { id: 'a-bank', name: '銀行', type: 'bank', init: 10000, o: 2 }); render(); });
+    await page.click('[data-act="go"][data-v="accounts"]');
+    await page.click('[data-act="acc-new"]');
+    await page.fill('#a-name', '玉山卡');
+    if (await page.$('#a-due')) bad.push('不是信用卡也出現繳款日');
+    await page.click('[data-act="f-type"][data-k="card"]');
+    await page.selectOption('#a-due', '20'); await page.selectOption('#a-cut', '5'); await page.selectOption('#a-pay', 'a-bank');
+    await page.click('[data-act="acc-save"]'); await sheetOff(page);
+    const card = (await book(page)).accounts.find(a => a.name === '玉山卡');
+    if (!card || card.due !== 20 || card.cut !== 5 || card.pay !== 'a-bank') bad.push('存的設定：' + JSON.stringify(card));
+    await page.evaluate(id => {
+      put('tx', { id: 'c1', kind: 'out', d: '2027-01-03', amt: 3000, acc: id, cat: 'c-shop' });   // 結帳日前 → 這一期
+      put('tx', { id: 'c2', kind: 'out', d: '2027-01-08', amt: 500, acc: id, cat: 'c-food' });    // 結帳日後 → 下一期
+      render();
+    }, card.id);
+    let b = await page.evaluate(id => cardBill(findRec('accounts', id)), card.id);
+    if (!b || b.due !== '2027-01-20' || b.amt !== 3000 || b.days !== 6) bad.push('這一期：' + JSON.stringify(b));
+    let main = await page.textContent('#main');
+    if (!/1\/20 要繳 · 還有 6 天/.test(main) || !/銀行 現在 \$10,000，繳完還剩 \$7,000/.test(main)) bad.push('帳戶頁：' + main.slice(0, 200));
+    if (!/每月 20 號繳/.test(main)) bad.push('帳戶列沒寫繳款日');
+    await page.click('[data-act="go"][data-v="list"]');
+    if (/卡費/.test(await bub(page))) bad.push('還有 6 天就提醒了');
+    // 1/16：還有 4 天 → 提醒，點一下記繳費
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 16)); await page.reload(); await page.waitForSelector('.hb');
+    if (!/玉山卡 卡費 \$3,000　1\/20 要繳（還有 4 天）/.test(await bub(page))) bad.push('沒提醒：' + await bub(page));
+    await page.click('.hb [data-act="card-pay"]');
+    const f = await page.evaluate(() => U.f);
+    if (f.kind !== 'tr' || f.acc !== 'a-bank' || f.to !== card.id || f.amt !== '3000' || f.note !== '繳卡費') bad.push('繳費表單：' + JSON.stringify(f));
+    await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (/卡費/.test(await bub(page))) bad.push('繳了還在提醒');
+    await page.click('[data-act="go"][data-v="accounts"]');
+    if (/卡費準備好了嗎/.test(await page.textContent('#main'))) bad.push('繳了帳戶頁還在');
+    // 1/25：下一期 2/20 要繳 500（結帳日 2/5 前刷的）
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 25)); await page.reload(); await page.waitForSelector('.hb');
+    b = await page.evaluate(id => cardBill(findRec('accounts', id)), card.id);
+    if (!b || b.due !== '2027-02-20' || b.amt !== 500) bad.push('下一期：' + JSON.stringify(b));
+    // 2/22：過了還沒繳 → 問繳了嗎；錢不夠 → 帳戶頁提醒差多少
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 22)); await page.reload(); await page.waitForSelector('.hb');
+    if (!/\$500　2\/20 要繳（已經過了 2 天，繳了嗎？）/.test(await bub(page))) bad.push('過了沒問：' + await bub(page));
+    await page.evaluate(() => { put('tx', { id: 'big', kind: 'out', d: '2027-02-21', amt: 6800, acc: 'a-bank', cat: 'c-shop' }); });
+    await page.click('[data-act="go"][data-v="accounts"]');
+    if (!/不夠繳，還差 \$300/.test(await page.textContent('#main'))) bad.push('不夠繳：' + await page.textContent('#main'));
+    // 3/1：過了一週以上就不再提（換下一期）
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 1)); await page.reload(); await page.waitForSelector('.hb');
+    b = await page.evaluate(id => cardBill(findRec('accounts', id)), card.id);
+    if (!b || b.due !== '2027-03-20') bad.push('過了一週：' + JSON.stringify(b));
+    // 沒有結帳日：用現在欠的；繳款日前 20 天內繳過就不提醒
+    const nc = await page.evaluate(() => {
+      put('accounts', { id: 'a-nc', name: '<i>沒結帳日</i>', type: 'card', init: -1200, o: 9, due: 3, pay: 'a-bank' });
+      const before = cardBill(findRec('accounts', 'a-nc'));
+      put('tx', { id: 'p-nc', kind: 'tr', d: '2027-03-01', amt: 1200, acc: 'a-bank', to: 'a-nc' });
+      const after = cardBill(findRec('accounts', 'a-nc'));
+      render(); return { before, after };
+    });
+    if (nc.before.amt !== 1200 || nc.before.days !== 2 || nc.after.amt !== 0) bad.push('沒有結帳日：' + JSON.stringify(nc));
+    await page.evaluate(() => put('tx', { id: 'p-nc', del: 1 }));
+    await page.click('[data-act="go"][data-v="list"]');
+    if (await page.$('.hb i')) bad.push('帳戶名字沒有跳脫');
+    // 改成不是信用卡：設定拿掉
+    await page.evaluate(() => openSheet('acc', { id: 'a-nc', name: 'x', type: 'bank', init: '0', due: '3', cut: '', pay: 'a-bank' }));
+    await page.click('[data-act="acc-save"]'); await sheetOff(page);
+    const x = (await book(page)).accounts.find(a => a.id === 'a-nc');
+    if (x.due || x.pay) bad.push('改成銀行還留著繳款日：' + JSON.stringify(x));
+    await ctx.close();
+    result('H12 卡費提醒：結帳日算帳單、前 5 天提醒、點一下記繳費、繳了不提醒、過了會問、銀行夠不夠、沒有結帳日', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
