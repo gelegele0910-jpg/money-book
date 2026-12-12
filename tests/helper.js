@@ -750,6 +750,60 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H14 手動記的房貸連結到固定收支：算進固定支出、餘額不變、這個月不再自動記、下個月照常、重複提醒、取消連結', bad);
   }
 
+  // H15 生活帳戶補錢提醒：算出郵局要放多少（還可以花＋從郵局扣的固定支出＋從郵局繳的卡費－現在有的）、到日子才提醒、轉了就不提醒、這個月不用、下個月再提醒
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 3, 1));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-bank', name: '永豐', type: 'bank', init: 50000, o: 2 });
+      put('accounts', { id: 'a-post', name: '郵局', type: 'bank', init: 1500, o: 3 });
+      put('accounts', { id: 'a-card', name: '聯邦卡', type: 'card', init: 0, o: 4, due: 2, pay: 'a-post' });
+      put('accounts', { id: 'a-inv', name: '0050', type: 'invest', init: 0, o: 5 });
+      put('tx', { id: 'inc', kind: 'in', d: '2027-03-01', amt: 40000, acc: 'a-bank', cat: 'c-salary' });
+      put('tx', { id: 'sw', kind: 'out', d: '2027-03-01', amt: 3000, acc: 'a-card', cat: 'c-shop' });
+      put('rec', { id: 'ph', name: '手機費', kind: 'out', amt: 1000, acc: 'a-post', cat: 'c-daily', day: 20, from: '2027-03', o: 1 });
+      put('rec', { id: 'etf', name: '0050', kind: 'tr', amt: 5000, acc: 'a-bank', to: 'a-inv', day: 16, from: '2027-03', o: 2 });
+      render();
+    });
+    await page.click('[data-act="go"][data-v="accounts"]');
+    await page.click('[data-act="acc-edit"]:has-text("郵局")');
+    await page.selectOption('#a-fd', '2'); await page.selectOption('#a-ff', 'a-bank');
+    await page.click('[data-act="acc-save"]'); await sheetOff(page);
+    const post = (await book(page)).accounts.find(a => a.id === 'a-post');
+    if (post.fillDay !== 2 || post.fillFrom !== 'a-bank') bad.push('存的設定：' + JSON.stringify(post));
+    const n = await page.evaluate(() => fillNeed(findRec('accounts', 'a-post')));
+    if (n.left !== 31000 || n.fixed !== 1000 || n.card !== 3000 || n.need !== 35000 || n.have !== 1500 || n.add !== 33500) bad.push('要放多少：' + JSON.stringify(n));
+    let main = await page.textContent('#main');
+    if (!/郵局 要放多少錢/.test(main) || !/還要從永豐轉 \$33,500 過來/.test(main) || !/聯邦卡 \$3,000/.test(main)) bad.push('帳戶頁：' + main.slice(0, 300));
+    await page.click('[data-act="go"][data-v="list"]');
+    if (/要補/.test(await bub(page))) bad.push('還沒到日子就提醒');
+    // 3/2：提醒，點一下記轉帳
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 2)); await page.reload(); await page.waitForSelector('.hb');
+    if (!/郵局 要補 \$33,500（從永豐轉過來）/.test(await bub(page))) bad.push('沒提醒：' + await bub(page));
+    await page.click('.hb [data-act="fill-tr"]');
+    const f = await page.evaluate(() => U.f);
+    if (f.kind !== 'tr' || f.acc !== 'a-bank' || f.to !== 'a-post' || f.amt !== '33500') bad.push('轉帳表單：' + JSON.stringify(f));
+    await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (/要補/.test(await bub(page))) bad.push('轉了還在提醒');
+    if ((await page.evaluate(() => safeSpend().left)) !== 31000) bad.push('自己帳戶之間轉帳影響了還可以花');
+    await page.click('[data-act="go"][data-v="accounts"]');
+    if (!/夠了 👍/.test(await page.textContent('#main'))) bad.push('轉了帳戶頁沒寫夠了');
+    // 4/2：下個月再提醒；按「這個月不用」
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 4, 2)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => put('tx', { id: 'inc4', kind: 'in', d: '2027-04-01', amt: 40000, acc: 'a-bank', cat: 'c-salary' }));
+    await page.reload(); await page.waitForSelector('.hb');
+    if (!/郵局 要補/.test(await bub(page))) bad.push('4 月沒提醒：' + await bub(page));
+    await page.click('[data-act="fill-skip"]'); await toastHas(page, '這個月不提醒了');
+    if (/要補/.test(await bub(page))) bad.push('按了這個月不用還在');
+    // 改成投資帳戶：設定拿掉
+    await page.evaluate(() => openSheet('acc', { id: 'a-post', name: '郵局', type: 'invest', init: '1500', due: '', cut: '', pay: '', fillDay: '2', fillFrom: 'a-bank' }));
+    await page.click('[data-act="acc-save"]'); await sheetOff(page);
+    const p2 = (await book(page)).accounts.find(a => a.id === 'a-post');
+    if (p2.fillDay || p2.fillFrom) bad.push('改成投資還留著：' + JSON.stringify(p2));
+    await ctx.close();
+    result('H15 生活帳戶補錢提醒：算出要補多少、到日子才提醒、點一下記轉帳、轉了就停、不影響還可以花、這個月不用、下個月再提醒', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
