@@ -691,6 +691,65 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H13 本本幫我分預算：扣掉固定、投資、先存後留 1 成備用、照過去比例分、含固定支出、套用與清掉、看不懂、沒有可分的', bad);
   }
 
+  // H14 手動記的房貸連結到每月固定收支：算進固定支出、餘額不變、這個月不會再自動記、取消連結、重複時提醒
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 3, 20));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-bank', name: '銀行', type: 'bank', init: 100000, o: 2 });
+      put('tx', { id: 'inc', kind: 'in', d: '2027-03-01', amt: 60000, acc: 'a-bank', cat: 'c-salary' });
+      put('rec', { id: 'mort', name: '房貸', kind: 'out', amt: 20000, acc: 'a-bank', cat: 'c-home', day: 25, from: '2027-03', o: 1 });   // 這個月 25 號還沒到
+      put('rec', { id: 'car', name: '車貸', kind: 'out', amt: 8000, acc: 'a-bank', cat: 'c-traffic', day: 15, from: '2027-04', o: 2 }); // 下個月才開始
+      put('tx', { id: 'm1', kind: 'out', d: '2027-03-10', amt: 20000, acc: 'a-bank', cat: 'c-home', note: '房貸' });
+      put('tx', { id: 'c1', kind: 'out', d: '2027-03-15', amt: 8000, acc: 'a-bank', cat: 'c-traffic', note: '車貸' });
+      runRecurring(); render();
+    });
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.other !== 28000 || ss.fixSoon !== 20000 || ss.left !== 12000) bad.push('連結前（房貸算了兩次）：' + JSON.stringify({ other: ss.other, fixSoon: ss.fixSoon, left: ss.left }));
+    const bal0 = await page.evaluate(() => balances()['a-bank']);
+    const link = async (id, rec) => {
+      await page.click(`[data-act="tx-edit"][data-id="${id}"]`);
+      await page.waitForSelector('#f-rec');
+      await page.selectOption('#f-rec', rec);
+      await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    };
+    // 選項只列同種類的固定收支
+    await page.click('[data-act="tx-edit"][data-id="m1"]');
+    const opts = await page.$$eval('#f-rec option', o => o.map(x => x.textContent));
+    if (opts.length !== 3 || !/不是/.test(opts[0]) || !/房貸（每月 \$20,000）/.test(opts.join())) bad.push('選項：' + opts);
+    await page.click('#sheet .pn [data-act="close"]'); await sheetOff(page);
+    await link('m1', 'mort'); await link('c1', 'car');
+    ss = await page.evaluate(() => safeSpend());
+    if (ss.other !== 0 || ss.fixGot !== 28000 || ss.fixSoon !== 0 || ss.left !== 32000) bad.push('連結後：' + JSON.stringify({ other: ss.other, fixGot: ss.fixGot, fixSoon: ss.fixSoon, left: ss.left }));
+    if (await page.evaluate(() => balances()['a-bank']) !== bal0) bad.push('餘額變了');
+    let b = await book(page), t = b.tx.find(x => x.id === 'm1');
+    if (t.rec !== 'mort' || t.amt !== 20000 || t.note !== '房貸') bad.push('連結的紀錄：' + JSON.stringify(t));
+    if (!/🔁/.test(await page.textContent(`[data-id="m1"]`))) bad.push('明細沒有 🔁');
+    if (JSON.stringify(await page.evaluate(() => flexSpend('2027-03'))) !== '{}') bad.push('分預算還把房貸當日常花費：' + JSON.stringify(await page.evaluate(() => flexSpend('2027-03'))));
+    // 25 號：這個月不會再自動記房貸；下個月照常
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 26)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page);
+    if (b.tx.filter(x => x.rec === 'mort' && !x.del).length !== 1) bad.push('3 月房貸記了兩次');
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 4, 26)); await page.reload(); await page.waitForSelector('.hb');
+    b = await book(page);
+    if (!b.tx.find(x => x.id === 'r-mort-2027-04' && !x.del) || !b.tx.find(x => x.id === 'r-car-2027-04' && !x.del)) bad.push('4 月沒有照常自動記');
+    // 已經自動記了又手動連結 → 提醒重複
+    await page.evaluate(() => { put('tx', { id: 'm2', kind: 'out', d: '2027-04-20', amt: 20000, acc: 'a-bank', cat: 'c-home', note: '房貸' }); U.month = '2027-04'; render(); });
+    await page.click('[data-act="tx-edit"][data-id="m2"]'); await page.selectOption('#f-rec', 'mort');
+    await page.click('[data-act="tx-save"]'); await toastHas(page, '兩筆重複了');
+    // 取消連結：回到一般支出
+    await page.evaluate(() => { U.month = '2027-03'; render(); });
+    await link('m1', '');
+    t = (await book(page)).tx.find(x => x.id === 'm1');
+    if (t.rec) bad.push('取消連結後還有 rec');
+    // 轉帳只列轉帳的固定收支；沒有同種類時不顯示
+    await page.evaluate(() => openSheet('tx', Object.assign(txForm(), { kind: 'tr' })));
+    if (await page.$('#f-rec')) bad.push('沒有固定轉帳也顯示');
+    await page.click('#sheet .pn [data-act="close"]'); await sheetOff(page);
+    await ctx.close();
+    result('H14 手動記的房貸連結到固定收支：算進固定支出、餘額不變、這個月不再自動記、下個月照常、重複提醒、取消連結', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);

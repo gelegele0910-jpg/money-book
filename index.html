@@ -1164,8 +1164,8 @@ function vSettings() {
 function txForm(t) {
   const a = accs();
   const acc = t ? t.acc : (a.find(x => x.id === cfg.lastAcc) || a[0] || {}).id;
-  return t ? { id: t.id, kind: t.kind, amt: String(t.amt), cat: t.cat || '', acc: t.acc, to: t.to || '', d: t.d, note: t.note || '' }
-    : { id: '', kind: 'out', amt: '', cat: (cats('out')[0] || {}).id || '', acc, to: (a.find(x => x.id !== acc) || {}).id || '', d: dstr(), note: '' };
+  return t ? { id: t.id, kind: t.kind, amt: String(t.amt), cat: t.cat || '', acc: t.acc, to: t.to || '', d: t.d, note: t.note || '', rec: t.rec || '' }
+    : { id: '', kind: 'out', amt: '', cat: (cats('out')[0] || {}).id || '', acc, to: (a.find(x => x.id !== acc) || {}).id || '', d: dstr(), note: '', rec: '' };
 }
 function accOptions(sel) {
   const list = accs();
@@ -1187,9 +1187,20 @@ function sTx() {
     (f.kind === 'tr' ? `<div><label class="f" for="f-to">轉入哪個帳戶</label><select class="txt" id="f-to" data-f="to">${accOptions(f.to)}</select></div>` : '') +
     `<div><label class="f" for="f-d">日期</label><input class="txt" id="f-d" type="date" data-f="d" value="${h(f.d)}"></div></div>` +
     `<label class="f" for="f-note">備註</label><input class="txt" id="f-note" data-f="note" maxlength="100" value="${h(f.note)}" placeholder="例如：午餐便當">` +
+    recLinkField(f) +
     `<div class="btns"><button class="btn pri" data-act="tx-save">儲存</button>` +
     (f.id ? `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="tx-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
     `<button class="btn" data-act="close">取消</button></div>`;
+}
+/** 記一筆／修改時：這筆是不是某個每月固定收支（手動記的房貸、車貸可以連結過去，算進固定支出） */
+function recLinkField(f) {
+  const list = recs().filter(r => (r.kind === 'in' || r.kind === 'tr' ? r.kind : 'out') === f.kind);
+  const cur = f.rec && findRec('rec', f.rec);
+  if (cur && !list.includes(cur) && (cur.kind || 'out') === f.kind) list.push(cur);
+  if (!list.length) return '';
+  return `<label class="f" for="f-rec">這筆是每月固定收支嗎？</label><select class="txt" id="f-rec" data-f="rec">` +
+    `<option value="">不是，一般的${KIND_ZH[f.kind]}</option>` +
+    list.map(r => `<option value="${h(r.id)}"${r.id === f.rec ? ' selected' : ''}>🔁 ${h(r.name)}（每月 ${money(r.amt)}）</option>`).join('') + `</select>`;
 }
 function sAcc() {
   const f = U.f;
@@ -1458,7 +1469,16 @@ const ACT = {
     if (f.kind === 'tr' && (!findRec('accounts', f.to) || f.to === f.acc)) { toast('轉出和轉入要選不同的帳戶'); return; }
     const rec = { id: f.id || uid(), kind: f.kind, d: f.d, amt: v, acc: f.acc, note: f.note.trim().slice(0, 100) };
     const was = f.id && findRec('tx', f.id);
-    if (was) for (const k of ['rec', 'pi', 'pn', 'adj']) if (was[k] != null) rec[k] = was[k];
+    if (was && was.adj != null) rec.adj = was.adj;
+    // 連結到每月固定收支：算進固定支出；這個月本本就不會再自動記一筆
+    const link = f.rec && findRec('rec', f.rec), lk = link ? (link.kind === 'in' || link.kind === 'tr' ? link.kind : 'out') : '';
+    let dup = '';
+    if (link && lk === rec.kind) {
+      rec.rec = link.id;
+      if (was && was.rec === link.id) { if (was.pi != null) rec.pi = was.pi; if (was.pn != null) rec.pn = was.pn; }
+      const slot = `r-${link.id}-${mOf(rec.d)}`;
+      if (slot !== rec.id) { const o = findRec('tx', slot); if (!o) put('tx', { id: slot, del: 1 }); else if (!o.del) dup = link.name; }
+    }
     if (f.kind === 'tr') rec.to = f.to; else rec.cat = f.cat;
     const m = mOf(rec.d), before = {};
     for (const s of budgetStates(m)) before[s.id] = s.lv;
@@ -1468,6 +1488,7 @@ const ACT = {
     closeSheet();
     // 這一筆讓預算跨過 8 成或超支時提醒
     const up = budgetStates(m).filter(s => s.lv > (before[s.id] || 0)).sort((a, b) => b.lv - a.lv);
+    if (dup) { toast(`這個月本本已經自動記了一筆「${dup}」，兩筆重複了，請刪掉其中一筆`, 5000); return; }
     toast(up.length ? (up[0].lv === 2 ? '⚠ ' : '! ') + budgetMsg(up[0]) : f.id ? '已修改' : '記好了！', up.length ? 4000 : 0);
   },
   'tx-del'() {

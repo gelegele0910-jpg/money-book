@@ -27,6 +27,7 @@ const SCENES = [
   ['信用卡視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('[data-act="acc-new"]'); await p.click('[data-act="f-type"][data-k="card"]'); }],
   ['卡費提醒', async p => { await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 2); put('accounts', { id: 'a-cc', name: '玉山信用卡', type: 'card', init: -12345, o: 9, due: d.getDate(), pay: 'a-bank' }); put('goals', { id: 'g-x', name: '卡費緩衝', amt: 2000, target: 8000, from: mOf(dstr()), o: 1 }); render(); }); await p.click('[data-act="go"][data-v="accounts"]'); }],
   ['本本分預算', async p => { await p.evaluate(() => { put('tx', { id: 'inc-pl', kind: 'in', d: dstr(), amt: 64133, acc: 'a-bank', cat: 'c-salary' }); render(); }); await p.click('[data-act="go"][data-v="budget"]'); await p.click('[data-act="plan"]'); }],
+  ['連結固定收支', async p => { await p.evaluate(() => { put('rec', { id: 'mort-m', name: '房貸（很長的名字測試換行）', kind: 'out', amt: 23456, acc: 'a-bank', cat: 'c-home', day: 25, from: mOf(dstr()), o: 9 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); }],
   ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
 ];
 
