@@ -1479,34 +1479,101 @@ function closeSheet() { if (U.sheet === 'guide' && !cfg.guided) { cfg.guided = 1
 // 效果音與背景音樂都用 Web Audio 即時合成（沒有音樂檔、離線可用）。設定存在 cfg（每台裝置各自設定）。
 // 手機規定要先有使用者點擊才能出聲：第一次點擊時才建立 AudioContext、開始背景音樂。
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-const n2f = n => { const m = /^([A-G])(b|#)?(\d)$/.exec(n); return 440 * Math.pow(2, ((+m[3] + 1) * 12 + NOTE[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) - 69) / 12); };
-/** 曲子：每個聲部是 [音（多個用 + 連起來；null＝休息）, 拍數]，各聲部總拍數一樣才會一起循環 */
-const bars = (chords, pat) => chords.flatMap(c => pat.map(([k, b]) => [c[k], b]));
+const n2m = n => { const m = /^([A-G])(b|#)?(\d)$/.exec(n); return (+m[3] + 1) * 12 + NOTE[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0); };
+const m2f = m => 440 * Math.pow(2, (m - 69) / 12);
+const n2f = n => m2f(n2m(n));
+/* ---- 編曲：寫好和弦與主旋律，其他聲部（和聲、低音、琶音、刷和弦、打擊）照模式自動產生 ---- */
+const CHORD = { '': [0, 4, 7], m: [0, 3, 7], '7': [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10], m6: [0, 3, 7, 9] };
+/** 和弦名稱（例如 Am7、F#m、Bb）→ 根音的 MIDI（第 3 八度）與各音的半音距離 */
+function chordOf(name) { const m = /^([A-G][b#]?)(.*)$/.exec(name); return { root: n2m(m[1] + '3'), iv: CHORD[m[2]] }; }
+/** 旋律字串 "E5:1 G5:.5 -:1"（- 是休息）→ [[音名或 null, 拍數]] */
+const mel = s => s.trim().split(/\s+/).map(x => { const [n, b] = x.split(':'); return [n === '-' ? null : n, +b]; });
+/** 調內往下兩級（三度和聲）；調外的音不加和聲 */
+function third(m, scale) { const pcs = scale.map(n => NOTE[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? -1 : 0)); const i = pcs.indexOf(m % 12); if (i < 0) return null; let d = (pcs[i] - pcs[(i + 5) % 7] + 12) % 12; return m - d; }
+/** 依模式產生伴奏：pat = [[記號, 拍數]]；記號 r=根音 3/5/7=和弦第幾個音 c=整個和弦 o=高八度根音，加數字字尾調八度（例如 r-1 低八度） */
+function comp(chords, beats, pat, oct) {
+  const out = [];
+  chords.forEach(cs => {
+    for (const [cname, cb] of cs) {
+      const c = chordOf(cname), tones = c.iv.map(x => c.root + x + 12 * (oct || 0));
+      let used = 0;
+      for (let k = 0; used < cb - 1e-9; k = (k + 1) % pat.length) {
+        let [sym, b] = pat[k]; b = Math.min(b, cb - used);
+        let notes = null;
+        if (sym) {
+          const sh = /([+-]\d)$/.exec(sym); const s0 = sh ? sym.slice(0, -2) : sym, o = sh ? +sh[1] * 12 : 0;
+          notes = s0 === 'r' ? [tones[0] + o] : s0 === 'o' ? [tones[0] + 12 + o] : s0 === 'c' ? tones.map(x => x + o) : s0 === '3' ? [tones[1] + o] : s0 === '5' ? [tones[2] + o] : s0 === '7' ? [(tones[3] || tones[0] + 12) + o] : null;
+        }
+        out.push([notes, b]); used += b;
+      }
+    }
+  });
+  return out;
+}
+/** 曲子：sec 每段有 ch（每小節的和弦，[名稱] 或 [[名稱, 拍數]...]）與 m（主旋律）；order 段落順序 */
+function song(t) {
+  const per = t.beats, voices = t.parts.map(p => ({ inst: p.inst, vol: p.vol, notes: [] }));
+  for (const sk of t.order) {
+    const sec = t.sec[sk], chords = sec.ch.map(c => Array.isArray(c) ? c : [[c, per]]);
+    t.parts.forEach((p, i) => {
+      let seq;
+      if (p.kind === 'mel') seq = mel(sec.m).map(([n, b]) => [n ? [n2m(n)] : null, b]);
+      else if (p.kind === 'harm') seq = mel(sec.m).map(([n, b]) => { const h = n && b >= .5 ? third(n2m(n), t.scale) : null; return [h ? [h] : null, b]; });
+      else if (p.kind === 'drum') seq = chords.flatMap(() => p.pat.map(([s, b]) => [s ? s.split('+') : null, b]));
+      else seq = comp(chords, per, p.pat, p.oct);
+      voices[i].notes.push(...seq);
+    });
+  }
+  return { name: t.name, bpm: t.bpm, voices };
+}
 const TUNES = {
-  box: { name: '音樂盒', bpm: 100, voices: [
-    { inst: 'bell', vol: .5, notes: [['E5', 1], ['G5', 1], ['C6', 1], ['B5', 1], ['G5', 2], ['A5', 1], ['G5', 1], ['E5', 1], ['D5', 1], ['C5', 2],
-      ['D5', 1], ['E5', 1], ['G5', 1], ['A5', 1], ['G5', 2], ['E5', 1], ['D5', 1], ['C5', 1], ['D5', 1], ['E5', 2],
-      ['E5', 1], ['G5', 1], ['C6', 1], ['D6', 1], ['E6', 2], ['D6', 1], ['C6', 1], ['A5', 1], ['G5', 1], ['E5', 2],
-      ['F5', 1], ['A5', 1], ['G5', 1], ['E5', 1], ['D5', 2], ['C5', 3], [null, 3]] },
-    { inst: 'soft', vol: .35, notes: [['C3', 3], ['G3', 3], ['F2', 3], ['C3', 3], ['G2', 3], ['D3', 3], ['C3', 3], ['G2', 3],
-      ['C3', 3], ['E3', 3], ['F2', 3], ['A2', 3], ['G2', 3], ['B2', 3], ['C3', 3], ['C3', 3]] }] },
-  pop: { name: '輕快', bpm: 120, voices: [
-    { inst: 'pluck', vol: .65, notes: [['F5', .5], ['A5', .5], ['C6', 1], ['A5', .5], ['C6', .5], ['D6', 1], ['C6', .5], ['A5', .5], ['F5', 1], ['G5', 1], [null, 1],
-      ['A5', .5], ['Bb5', .5], ['C6', 1], ['F6', 1], ['E6', .5], ['D6', .5], ['C6', 2], [null, 2],
-      ['D6', .5], ['C6', .5], ['A5', 1], ['Bb5', .5], ['A5', .5], ['G5', 1], ['A5', .5], ['G5', .5], ['F5', 1], ['D5', 1], [null, 1],
-      ['E5', .5], ['F5', .5], ['G5', 1], ['A5', 1], ['C6', 1], ['F5', 2], [null, 2]] },
-    { inst: 'pluck', vol: .5, notes: bars([['F2', 'C3'], ['F2', 'C3'], ['Bb2', 'F3'], ['C3', 'G3'], ['Bb2', 'F3'], ['F2', 'C3'], ['C3', 'G3'], ['F2', 'C3']], [[0, 1], [1, 1], [0, 1], [1, 1]]) }] },
-  cafe: { name: '下午茶', bpm: 88, voices: [
-    { inst: 'ep', vol: .45, notes: [['E5', 1], ['G5', .5], ['A5', .5], ['B5', 1], ['A5', 1], ['G5', 1.5], ['E5', .5], ['D5', 2], ['C5', 1], ['E5', .5], ['G5', .5], ['A5', 1], ['G5', 1], ['E5', 3], [null, 1],
-      ['F5', 1], ['A5', .5], ['C6', .5], ['E6', 1], ['D6', 1], ['C6', 1.5], ['A5', .5], ['G5', 2], ['E5', 1], ['G5', .5], ['E5', .5], ['D5', 1], ['C5', 1], ['C5', 3], [null, 1]] },
-    { inst: 'pad', vol: .22, notes: [['C3+E3+G3+B3', 4], ['A2+C3+E3+G3', 4], ['D3+F3+A3+C4', 4], ['G2+B2+D3+F3', 4], ['F2+A2+C3+E3', 4], ['E2+G2+B2+D3', 4], ['D3+F3+A3+C4', 2], ['G2+B2+D3+F3', 2], ['C3+E3+G3+B3', 4]] }] },
-  night: { name: '星空', bpm: 66, voices: [
-    { inst: 'soft', vol: .45, notes: [['E5', 2], ['G5', 2], ['A5', 3], [null, 1], ['G5', 2], ['E5', 2], ['D5', 3], [null, 1], ['C5', 2], ['D5', 2], ['E5', 2], ['G5', 2], ['A4', 6], [null, 2]] },
-    { inst: 'pad', vol: .25, notes: [['A3+C4+E4', 8], ['G3+B3+D4', 8], ['F3+A3+C4', 8], ['A3+C4+E4', 8]] }] }
+  box: song({ name: '水晶音樂盒', bpm: 96, beats: 3, scale: ['C', 'D', 'E', 'F', 'G', 'A', 'B'], order: ['A', 'A2', 'B', 'A2'],
+    sec: {
+      A: { ch: ['C', 'G', 'Am', 'Em', 'F', 'C', 'F', 'G'], m: 'E5:1 G5:1 C6:1  B5:1.5 A5:.5 G5:1  A5:1 C6:1 E6:1  D6:2 B5:1  C6:1 A5:1 F5:1  G5:1.5 E5:.5 C5:1  D5:1 F5:1 A5:1  G5:3' },
+      A2: { ch: ['C', 'G', 'Am', 'Em', 'F', 'C', 'G', 'C'], m: 'E5:1 G5:1 C6:1  B5:1.5 A5:.5 G5:1  A5:1 C6:1 E6:1  D6:2 B5:1  C6:1 A5:1 F5:1  G5:1.5 E5:.5 C5:1  D5:1 E5:.5 F5:.5 D5:1  C5:3' },
+      B: { ch: ['Am', 'F', 'C', 'G', 'Am', 'F', 'G', 'G'], m: 'C6:1 B5:1 A5:1  A5:1.5 G5:.5 F5:1  G5:1 E5:1 G5:1  D6:3  E6:1 D6:1 C6:1  C6:1 A5:1 F5:1  G5:1 A5:1 B5:1  D6:2 -:1' } },
+    parts: [
+      { kind: 'mel', inst: 'crystal', vol: .4, echo: 1 },
+      { kind: 'harm', inst: 'crystal', vol: .13, echo: 1 },
+      { kind: 'comp', inst: 'crystal', vol: .13, oct: 1, echo: 1, pat: [['r', .5], ['5', .5], ['o', .5], ['3', .5], ['5', .5], ['o', .5]] },
+      { kind: 'comp', inst: 'glass', vol: .07, oct: 1, pat: [['c', 3]] },
+      { kind: 'comp', inst: 'bass', vol: .2, pat: [['r', 3]] }] }),
+  pop: song({ name: '輕快', bpm: 124, beats: 4, scale: ['G', 'A', 'B', 'C', 'D', 'E', 'F#'], order: ['A', 'A2', 'B', 'A2'],
+    sec: {
+      A: { ch: ['G', 'D', 'Em', 'C', 'G', 'D', 'C', 'D'], m: 'B5:.5 D6:.5 -:.5 B5:.5 A5:.5 G5:.5 A5:1  F#5:.5 A5:.5 -:.5 A5:.5 B5:.5 A5:.5 F#5:1  G5:.5 B5:.5 -:.5 B5:.5 E6:1 D6:1  C6:.5 B5:.5 A5:.5 G5:.5 E5:2  B5:.5 D6:.5 -:.5 B5:.5 A5:.5 G5:.5 A5:1  F#5:.5 A5:.5 -:.5 D6:.5 C6:.5 B5:.5 A5:1  G5:.5 E5:.5 G5:.5 C6:.5 B5:.5 A5:.5 G5:.5 E5:.5  F#5:1 A5:1 D5:2' },
+      A2: { ch: ['G', 'D', 'Em', 'C', 'G', 'D', 'C', 'G'], m: 'B5:.5 D6:.5 -:.5 B5:.5 A5:.5 G5:.5 A5:1  F#5:.5 A5:.5 -:.5 A5:.5 B5:.5 A5:.5 F#5:1  G5:.5 B5:.5 -:.5 B5:.5 E6:1 D6:1  C6:.5 B5:.5 A5:.5 G5:.5 E5:2  B5:.5 D6:.5 -:.5 B5:.5 A5:.5 G5:.5 A5:1  F#5:.5 A5:.5 -:.5 D6:.5 C6:.5 B5:.5 A5:1  G5:.5 E5:.5 G5:.5 C6:.5 B5:.5 A5:.5 G5:.5 E5:.5  G5:1 D5:.5 G5:.5 -:2' },
+      B: { ch: ['C', 'D', 'Bm', 'Em', 'Am', 'D', 'G', 'D'], m: 'E6:1 D6:.5 C6:.5 D6:1 E6:1  F#6:1 E6:.5 D6:.5 A5:2  B5:1 D6:.5 B5:.5 F#5:1 B5:1  G5:3 -:1  A5:.5 C6:.5 E6:.5 D6:.5 C6:1 A5:1  F#5:.5 A5:.5 D6:.5 C6:.5 B5:1 A5:1  B5:1 G5:.5 A5:.5 B5:1 D6:1  D6:2 -:2' } },
+    parts: [
+      { kind: 'mel', inst: 'crystalS', vol: .42, echo: 1 },
+      { kind: 'harm', inst: 'crystalS', vol: .15, echo: 1 },
+      { kind: 'comp', inst: 'crystalS', vol: .1, oct: 1, pat: [[null, .5], ['c', 1], ['c', .5], [null, .5], ['c', 1], ['c', .5]] },
+      { kind: 'comp', inst: 'glass', vol: .05, oct: 1, pat: [['c', 4]] },
+      { kind: 'comp', inst: 'bass', vol: .32, pat: [['r', 1.5], ['r', .5], ['5', 1], ['r', 1]] },
+      { kind: 'drum', inst: 'drum', vol: .16, pat: [['K+S', .5], ['S', .5], ['S', .5], ['S', .5], ['K+S', .5], ['S', .5], ['R+S', .5], ['S', .5]] }] }),
+  cafe: song({ name: '下午茶', bpm: 92, beats: 4, scale: ['C', 'D', 'E', 'F', 'G', 'A', 'B'], order: ['A', 'B', 'A'],
+    sec: {
+      A: { ch: ['Cmaj7', 'Am7', 'Dm7', 'G7', 'Em7', 'A7', [['Dm7', 2], ['G7', 2]], 'Cmaj7'], m: 'E5:1 G5:.5 B5:.5 A5:1 G5:1  A5:1.5 G5:.5 E5:1 C5:1  D5:.5 F5:.5 A5:.5 C6:.5 B5:1 A5:1  G5:2 F5:1 D5:1  E5:.5 G5:.5 B5:.5 D6:.5 C6:1 B5:1  A5:1 C#6:.5 E6:.5 D6:1 A5:1  F5:1 A5:1 G5:1 B4:1  C5:3 -:1' },
+      B: { ch: ['Fmaj7', 'Fm6', 'Em7', 'A7', 'Dm7', 'G7', 'Cmaj7', 'G7'], m: 'A5:1 C6:1 E6:1.5 D6:.5  C6:1 Ab5:1 F5:2  G5:1 B5:1 D6:1 B5:1  C#6:1.5 A5:.5 E5:2  F5:.5 A5:.5 C6:.5 E6:.5 D6:1 C6:1  B5:1 D6:1 F6:1 D6:1  E6:2 D6:.5 C6:.5 B5:1  G5:3 -:1' } },
+    parts: [
+      { kind: 'mel', inst: 'crystal', vol: .4, echo: 1 },
+      { kind: 'comp', inst: 'crystalS', vol: .09, oct: 1, echo: 1, pat: [['c', 1.5], [null, 1], ['c', 1.5]] },
+      { kind: 'comp', inst: 'glass', vol: .05, oct: 1, pat: [['c', 4]] },
+      { kind: 'comp', inst: 'bass', vol: .38, pat: [['r', 1], ['3', 1], ['5', 1], ['3', 1]] },
+      { kind: 'drum', inst: 'drum', vol: .08, pat: [['S', 1], ['R+S', 1], ['S', 1], ['R+S', 1]] }] }),
+  night: song({ name: '星空', bpm: 84, beats: 3, scale: ['A', 'B', 'C', 'D', 'E', 'F', 'G'], order: ['A', 'A2', 'B', 'A2'],
+    sec: {
+      A: { ch: ['Am', 'F', 'C', 'G', 'F', 'C', 'Dm', 'E'], m: 'E5:1.5 D5:.5 C5:1  A4:2 C5:1  E5:1 G5:1 E5:1  D5:3  C5:1.5 D5:.5 E5:1  G5:2 E5:1  F5:1 E5:1 D5:1  E5:3' },
+      A2: { ch: ['Am', 'F', 'C', 'G', 'F', 'C', 'Dm', 'Am'], m: 'E5:1.5 D5:.5 C5:1  A4:2 C5:1  E5:1 G5:1 E5:1  D5:3  C5:1.5 D5:.5 E5:1  G5:2 E5:1  F5:1 D5:1 B4:1  A4:3' },
+      B: { ch: ['F', 'G', 'Em', 'Am', 'F', 'G', 'C', 'E'], m: 'A5:1.5 G5:.5 F5:1  G5:1.5 F5:.5 D5:1  E5:1 G5:1 B5:1  A5:3  C6:1.5 B5:.5 A5:1  B5:1 G5:1 D5:1  E5:1 G5:1 C6:1  B5:2 G#5:1' } },
+    parts: [
+      { kind: 'mel', inst: 'crystal', vol: .42, echo: 1 },
+      { kind: 'comp', inst: 'crystal', vol: .12, oct: 1, echo: 1, pat: [['r', .5], ['5', .5], ['o', .5], ['3+1', .5], ['o', .5], ['5', .5]] },
+      { kind: 'comp', inst: 'glass', vol: .07, oct: 1, pat: [['c', 3]] },
+      { kind: 'comp', inst: 'bass', vol: .22, pat: [['r', 3]] }] })
 };
 const SKIN_TUNE = { strawberry: 'box', lavender: 'box', mint: 'pop', lemon: 'pop', pudding: 'cafe', starry: 'night' };
 const tuneOf = () => cfg.tune !== 'auto' && TUNES[cfg.tune] ? cfg.tune : SKIN_TUNE[cfg.theme] || (document.documentElement.classList.contains('dark') ? 'night' : 'box');
-const SND = { ctx: null, sfxG: null, bgmG: null, tick: false, log: [], notes: 0, play: null, timer: 0 };
+const SND = { ctx: null, sfxG: null, bgmG: null, noise: null, tick: false, log: [], notes: 0, play: null, timer: 0 };
 function sndCtx() {
   if (SND.ctx) return SND.ctx;
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
@@ -1519,29 +1586,67 @@ function sndCtx() {
 function sndVol() {
   if (!SND.ctx) return;
   SND.sfxG.gain.value = (cfg.sfxVol / 100) * 0.5;
-  SND.bgmG.gain.value = (cfg.bgmVol / 100) * 0.25;
+  SND.bgmG.gain.value = (cfg.bgmVol / 100) * 0.3;
 }
-/** 一個音：inst 決定音色（bell 音樂盒、pluck 撥弦、soft 柔和、pad 和弦鋪底、ep 電鋼琴） */
+function noiseBuf(c) {
+  if (SND.noise && SND.noise.sampleRate === c.sampleRate && SND.noiseCtx === c) return SND.noise;
+  const b = c.createBuffer(1, c.sampleRate, c.sampleRate), d = b.getChannelData(0);
+  let x = 12345; for (let i = 0; i < d.length; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; d[i] = x / 0x3fffffff - 1; }
+  SND.noise = b; SND.noiseCtx = c; return b;
+}
+/** 一個音。inst：glock 鐵琴、kalimba 卡林巴、marimba 木琴、uke 烏克麗麗、vibes 顫音琴、celesta 鋼片琴、ep 電鋼琴、pad 鋪底、bass 低音、soft 柔和；
+ *  drum 時 m 是 K 大鼓、S 沙鈴、C 拍手、R 邊擊；f 可以是 [起, 終] 做滑音 */
 function tone(dest, f, t, dur, inst, vol) {
-  const c = SND.ctx, g = c.createGain(); g.connect(dest);
-  const osc = (type, ff, v) => { const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.value = ff; og.gain.value = v; o.connect(og); og.connect(g); o.start(t); return o; };
+  const c = SND.ctx, g = c.createGain(); for (const d of [].concat(dest)) g.connect(d);
+  const f0 = Array.isArray(f) ? f[0] : f, f1 = Array.isArray(f) ? f[1] : f;
+  const osc = (type, k, v, to) => { const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0 * k, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1 * k, t + Math.max(.03, dur)); og.gain.value = v; o.connect(og); og.connect(to || g); o.start(t); return { o, og }; };
+  const env = (a, d, v) => { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * (v || 1), t + a); g.gain.exponentialRampToValueAtTime(.0001, t + a + d); return t + a + d; };
+  const stopAll = [];
   let end;
-  if (inst === 'bell') { osc('sine', f, 1); osc('sine', f * 2, .25); osc('sine', f * 3.01, .08); end = t + Math.min(1.6, dur * 1.8 + .3); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, end); }
-  else if (inst === 'pluck') { osc('triangle', f, 1); osc('sine', f * 2, .2); end = t + .45; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, end); }
-  else if (inst === 'ep') { osc('sine', f, 1); osc('sine', f * 1.004, .6); osc('sine', f * 2, .15); end = t + Math.min(2, dur + .8); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, end); }
-  else if (inst === 'pad') { osc('triangle', f, .7); osc('sine', f * 1.003, .6); end = t + dur + 1; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(.6, dur / 2)); g.gain.setValueAtTime(vol, t + dur); g.gain.linearRampToValueAtTime(0, end); }
-  else { osc('sine', f, 1); osc('sine', f * 2, .1); end = t + dur + .4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .06); g.gain.setValueAtTime(vol, t + Math.max(.07, dur - .05)); g.gain.linearRampToValueAtTime(0, end); }
-  setTimeout(() => g.disconnect(), (end - c.currentTime) * 1000 + 200);
+  const o = (...a) => { const x = osc(...a); stopAll.push(x.o); return x; };
+  if (inst === 'crystal') { o('sine', 1, 1); o('sine', 1.0035, .5); o('sine', 2, .3); o('sine', 3.01, .1); o('sine', 4.16, .07); o('sine', 5.43, .03); end = env(.003, 2.6); }
+  else if (inst === 'crystalS') { o('sine', 1, 1); o('sine', 1.0035, .45); o('sine', 2, .25); o('sine', 3.01, .08); o('sine', 4.16, .05); end = env(.003, 1.2); }
+  else if (inst === 'glass') { o('sine', 1, .7); o('sine', 2.002, .25); o('sine', 3, .06); end = t + dur + 1.4; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(1.2, dur / 2)); g.gain.setValueAtTime(vol, t + dur); g.gain.linearRampToValueAtTime(0, end); }
+  else if (inst === 'glock') { o('sine', 1, 1); o('sine', 2.76, .28); o('sine', 5.4, .08); end = env(.002, 1.3); }
+  else if (inst === 'celesta') { o('sine', 1, 1); o('sine', 2, .2); o('sine', 3.9, .05); end = env(.004, 1.1); }
+  else if (inst === 'kalimba') { o('sine', 1, 1); o('sine', 5.95, .12); o('triangle', 1, .25); end = env(.002, .7); }
+  else if (inst === 'marimba') { o('sine', 1, 1); o('sine', 3.93, .18); o('sine', 9.2, .03); end = env(.002, .45); }
+  else if (inst === 'vibes') {
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 5.2; lg.gain.value = .35; lfo.connect(lg);
+    const vg = c.createGain(); vg.gain.value = .75; lg.connect(vg.gain); vg.connect(g); lfo.start(t); stopAll.push(lfo);
+    o('sine', 1, 1, vg); o('sine', 4, .1, vg); end = env(.003, Math.min(2.2, dur + 1.2));
+  }
+  else if (inst === 'uke') {
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400; lp.connect(g);
+    const x = o('sawtooth', 1, .5, lp); x.o.frequency.setValueAtTime(f0, t); end = env(.003, .35);
+  }
+  else if (inst === 'bass') { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; lp.connect(g); o('triangle', 1, 1, lp); o('sine', 1, .8, lp); end = env(.006, Math.min(1.2, dur + .25)); }
+  else if (inst === 'ep') { o('sine', 1, 1); o('sine', 1.004, .55); o('sine', 2, .14); end = env(.01, Math.min(2, dur + .8)); }
+  else if (inst === 'pad') { o('triangle', 1, .6); o('sine', 1.003, .6); end = t + dur + 1; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(.8, dur / 2)); g.gain.setValueAtTime(vol, t + dur); g.gain.linearRampToValueAtTime(0, end); }
+  else if (inst === 'drum') {
+    if (f === 'K') { const k = c.createOscillator(); k.type = 'sine'; k.frequency.setValueAtTime(150, t); k.frequency.exponentialRampToValueAtTime(45, t + .12); k.connect(g); k.start(t); stopAll.push(k); end = env(.002, .16, 1.6); }
+    else {
+      const n = c.createBufferSource(); n.buffer = noiseBuf(c); const bp = c.createBiquadFilter();
+      bp.type = f === 'S' ? 'highpass' : 'bandpass'; bp.frequency.value = f === 'S' ? 7000 : f === 'C' ? 1400 : 3200; bp.Q.value = f === 'C' ? .8 : 1.5;
+      n.connect(bp); bp.connect(g); n.start(t, Math.random() * .5); stopAll.push(n);
+      end = f === 'C' ? (g.gain.setValueAtTime(0, t), g.gain.linearRampToValueAtTime(vol * 1.4, t + .003), g.gain.exponentialRampToValueAtTime(vol * .3, t + .02), g.gain.linearRampToValueAtTime(vol * 1.2, t + .025), g.gain.exponentialRampToValueAtTime(.0001, t + .14), t + .14)
+        : env(.002, f === 'S' ? .05 : .04, f === 'S' ? .5 : .9);
+    }
+  }
+  else { o('sine', 1, 1); o('sine', 2, .1); end = t + dur + .3; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .03); g.gain.setValueAtTime(vol, t + Math.max(.04, dur - .05)); g.gain.linearRampToValueAtTime(0, end); }
+  for (const x of stopAll) x.stop(end + .05);
+  setTimeout(() => g.disconnect(), Math.max(0, end - c.currentTime) * 1000 + 300);
   SND.notes++;
 }
+/** 效果音：[音名或 [起, 終] 滑音, 幾秒後, 長度, 音色, 音量] */
 const SFX = {
-  tap: [['A5', 0, .05, 'pluck', .25]],
-  save: [['C6', 0, .12, 'bell', .5], ['E6', .08, .2, 'bell', .5]],
-  coin: [['B5', 0, .07, 'pluck', .5], ['E6', .07, .3, 'bell', .55]],
-  del: [['G5', 0, .08, 'soft', .35], ['D5', .08, .14, 'soft', .35]],
-  warn: [['E5', 0, .1, 'pluck', .45], ['C5', .13, .18, 'pluck', .45]],
-  oops: [['A4', 0, .1, 'soft', .3]],
-  yay: [['C5', 0, .1, 'bell', .45], ['E5', .07, .1, 'bell', .45], ['G5', .14, .1, 'bell', .45], ['C6', .21, .35, 'bell', .55]]
+  tap: [[['G5', 'D6'], 0, .05, 'soft', .22]],
+  save: [['G5', 0, .2, 'kalimba', .5], ['C6', .07, .2, 'kalimba', .5], ['E6', .14, .3, 'kalimba', .55], ['G6', .22, .4, 'glock', .18]],
+  coin: [['B5', 0, .08, 'marimba', .55], ['E6', .08, .4, 'glock', .5], ['B6', .12, .3, 'glock', .12]],
+  del: [[['A5', 'D5'], 0, .16, 'soft', .32], ['D5', .17, .2, 'kalimba', .3]],
+  warn: [['E5', 0, .14, 'kalimba', .5], ['C5', .16, .25, 'kalimba', .5]],
+  oops: [[['E5', 'A4'], 0, .2, 'soft', .3]],
+  yay: [['C5', 0, .2, 'glock', .4], ['E5', .07, .2, 'glock', .4], ['G5', .14, .2, 'glock', .4], ['C6', .21, .3, 'glock', .45], ['E6', .28, .5, 'glock', .5], ['C', .3, .1, 'drum', .3], ['G6', .4, .6, 'celesta', .2]]
 };
 function sfx(k) {
   SND.tick = true; setTimeout(() => { SND.tick = false; }, 0);
@@ -1550,7 +1655,22 @@ function sfx(k) {
   const c = sndCtx(); if (!c) return;
   if (c.state === 'suspended') c.resume();
   const t = c.currentTime + .01;
-  for (const [n, at, d, inst, v] of SFX[k]) tone(SND.sfxG, n2f(n), t + at, d, inst, v);
+  for (const [n, at, d, inst, v] of SFX[k]) tone(SND.sfxG, inst === 'drum' ? n : Array.isArray(n) ? n.map(n2f) : n2f(n), t + at, d, inst, v);
+}
+/** 回音效果，接在 dest 後面；每個 dest 只建一個 */
+function echoOf(dest) {
+  if (SND.echo && SND.echo.dest === dest) return SND.echo.in;
+  const c = SND.ctx, inp = c.createGain(), dl = c.createDelay(1), fb = c.createGain(), lp = c.createBiquadFilter(), wet = c.createGain();
+  inp.gain.value = 1; dl.delayTime.value = .31; fb.gain.value = .38; lp.type = 'lowpass'; lp.frequency.value = 3800; wet.gain.value = .32;
+  inp.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(dest);
+  SND.echo = { dest, in: inp }; return inp;
+}
+/** 一個聲部的一格（[音的陣列或 null, 拍數]）排進去 */
+function playStep(dest, v, step, t, beat) {
+  const [ns, b] = step; if (!ns) return;
+  const k = ns.length > 1 && v.inst !== 'drum' ? 1 / Math.sqrt(ns.length) : 1;
+  const to = v.echo ? [dest, echoOf(dest)] : dest;
+  ns.forEach((m, j) => tone(to, v.inst === 'drum' ? m : m2f(m), t + (v.inst === 'uke' ? j * .012 : 0), b * beat, v.inst, v.vol * k));
 }
 /** 背景音樂：每 0.1 秒把接下來 0.5 秒內的音排好；各聲部獨立循環 */
 function bgmStart(force) {
@@ -1566,11 +1686,7 @@ function bgmStart(force) {
     if (!SND.play || document.hidden) return;
     const until = c.currentTime + .5;
     for (const s of SND.play.vs) {
-      while (s.t < until) {
-        const [n, b] = s.v.notes[s.i];
-        if (n) for (const x of n.split('+')) tone(SND.bgmG, n2f(x), s.t, b * beat, s.v.inst, s.v.vol / (n.includes('+') ? 2 : 1));
-        s.t += b * beat; s.i = (s.i + 1) % s.v.notes.length;
-      }
+      while (s.t < until) { playStep(SND.bgmG, s.v, s.v.notes[s.i], s.t, beat); s.t += s.v.notes[s.i][1] * beat; s.i = (s.i + 1) % s.v.notes.length; }
     }
   };
   pump(); SND.timer = setInterval(pump, 100);
@@ -1581,7 +1697,7 @@ function bgmStop() { clearInterval(SND.timer); SND.timer = 0; SND.play = null; }
 document.addEventListener('visibilitychange', () => {
   if (!SND.ctx) return;
   if (document.hidden) { SND.ctx.suspend(); }
-  else if (cfg.bgm || cfg.sfx) { SND.ctx.resume(); if (SND.play) { const c = SND.ctx; for (const s of SND.play.vs) s.t = Math.max(s.t, c.currentTime + .1); } }
+  else if (cfg.bgm || cfg.sfx) { SND.ctx.resume(); if (SND.play) { const d = SND.ctx.currentTime + .1 - Math.min(...SND.play.vs.map(s => s.t)); if (d > 0) for (const s of SND.play.vs) s.t += d; } }
 });
 function soundCard() {
   const seg = (k, on) => `<div class="seg">` + [[1, '開'], [0, '關']].map(([v, t]) => `<button class="${(on ? 1 : 0) === v ? 'on' : ''}" data-act="snd-${k}" data-k="${v}">${t}</button>`).join('') + `</div>`;

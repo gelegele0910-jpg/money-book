@@ -29,13 +29,18 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
       for (const [k, t] of Object.entries(TUNES)) {
         const lens = t.voices.map(v => v.notes.reduce((a, n) => a + n[1], 0));
         if (new Set(lens).size !== 1) out.push(`${k} 拍數不一樣：${lens}`);
-        for (const v of t.voices) for (const [n] of v.notes) if (n) for (const x of n.split('+')) if (!(n2f(x) > 20 && n2f(x) < 5000)) out.push(`${k} 音名 ${x}`);
+        if (t.voices.length < 3) out.push(`${k} 只有 ${t.voices.length} 個聲部`);
+        for (const v of t.voices) for (const [n] of v.notes) if (n) for (const x of n) {
+          if (v.inst === 'drum') { if (!'KSCR'.includes(x)) out.push(`${k} 鼓 ${x}`); }
+          else if (!(m2f(x) > 30 && m2f(x) < 5000)) out.push(`${k} 音高 ${x}`);
+        }
+        const sec = lens[0] * 60 / t.bpm; if (sec < 40) out.push(`${k} 一輪只有 ${sec.toFixed(0)} 秒`);
       }
       if (Math.abs(n2f('A4') - 440) > .01 || Math.abs(n2f('C5') - 523.25) > .01 || Math.abs(n2f('Bb5') - 932.33) > .01) out.push('音高算錯');
       for (const s of ['strawberry', 'mint', 'pudding', 'lavender', 'lemon', 'starry']) if (!TUNES[SKIN_TUNE[s]]) out.push('外觀沒有配曲：' + s);
       return out;
     });
-    result('S1 曲子各聲部拍數一樣、音名與音高正確、每款外觀都有配曲', bad);
+    result('S1 曲子至少 3 個聲部且拍數一樣、一輪 40 秒以上、音高與鼓聲正確、每款外觀都有配曲', bad);
   }
 
   // S2 效果音：預設開；記支出、記收入、刪除、點一般按鈕、看不懂的金額
