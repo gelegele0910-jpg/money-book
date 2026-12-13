@@ -804,6 +804,70 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H15 生活帳戶補錢提醒：算出要補多少、到日子才提醒、點一下記轉帳、轉了就停、不影響還可以花、這個月不用、下個月再提醒', bad);
   }
 
+  // H16 預留：先從還可以花扣掉、花掉了改算實際金額（少花／多花）、刪掉花費會回到預留、下個月的到時候才扣、上個月沒花的還看得到、不用了、刪除預留保留花費
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => { put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    const left = () => page.evaluate(() => safeSpend().left);
+    if (await left() !== 30000) bad.push('一開始：' + await left());
+    await page.click('[data-act="resv-new"]');
+    await page.click('[data-act="resv-save"]'); await toastHas(page, '請輸入要做什麼');
+    await page.fill('#v-name', '生日餐');
+    await page.click('[data-act="resv-save"]'); await toastHas(page, '請輸入大概要花多少');
+    await page.fill('#v-amt', '2000'); await page.click('[data-act="v-cat"][data-id="c-food"]');
+    await page.click('[data-act="resv-save"]'); await toastHas(page, '先幫你預留 $2,000 給「生日餐」'); await sheetOff(page);
+    if (await left() !== 28000) bad.push('預留後：' + await left());
+    let card = (await page.textContent('.spend')).replace(/\s/g, '');
+    if (!card.includes('已經先扣掉預留的$2,000') || !card.includes('生日餐－$2,000')) bad.push('卡片：' + card.slice(0, 200));
+    await page.click('.spend summary');
+    if (!(await page.textContent('.spend')).replace(/\s/g, '').includes('預留生日餐－$2,000')) bad.push('怎麼算的沒有預留');
+    // 花掉了：帶好金額、分類、備註，改成實際 1850
+    await page.click('.resv [data-act="resv-spend"]');
+    if (await page.inputValue('#f-amt') !== '2000' || await page.inputValue('#f-note') !== '生日餐') bad.push('記一筆沒帶好');
+    if (!(await page.textContent('#sheet')).includes('這筆是預留的「生日餐」')) bad.push('沒有預留提示');
+    if (!(await page.getAttribute('[data-act="f-cat"][data-id="c-food"]', 'class')).includes('on')) bad.push('分類沒帶好');
+    await page.fill('#f-amt', '1850'); await page.click('[data-act="tx-save"]');
+    await toastHas(page, '比預留少花 $150'); await sheetOff(page);
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.left !== 28150 || ss.resv !== 0 || ss.other !== 1850) bad.push('花掉後：' + JSON.stringify({ left: ss.left, resv: ss.resv, other: ss.other }));
+    if (!(await page.textContent('.resv')).replace(/\s/g, '').includes('預留$2,000，實際花$1,850，省下$150')) bad.push('已花掉顯示：' + await page.textContent('.resv'));
+    // 改那筆花費成 2300：多花，不會又跳預留提示
+    const tid = await page.evaluate(() => allTx().find(t => t.resv).id);
+    await page.click(`[data-act="tx-edit"][data-id="${tid}"]`); await page.fill('#f-amt', '2300'); await page.click('[data-act="tx-save"]');
+    await toastHas(page, '已修改'); await sheetOff(page);
+    if (await left() !== 27700) bad.push('多花後：' + await left());
+    // 刪掉那筆花費 → 預留回來
+    await page.click(`[data-act="tx-edit"][data-id="${tid}"]`); await page.click('[data-act="tx-del"]'); await page.click('[data-act="tx-del"]'); await sheetOff(page);
+    if (await left() !== 28000) bad.push('刪掉花費後預留應該回來：' + await left());
+    // 下個月的預留：這個月不扣，2 月才扣；1 月沒花的生日餐 2 月還看得到
+    await page.click('[data-act="resv-new"]'); await page.fill('#v-name', '送禮'); await page.fill('#v-amt', '1000');
+    await page.click('[data-act="v-month"][data-k="2027-02"]'); await page.click('[data-act="resv-save"]'); await sheetOff(page);
+    if (await left() !== 28000) bad.push('下個月的預留不該扣這個月：' + await left());
+    if (!(await page.textContent('.resv')).includes('2 月要用')) bad.push('下個月的預留沒顯示');
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 3)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => { put('tx', { id: 's2', kind: 'in', d: '2027-02-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    if (await left() !== 29000) bad.push('2 月扣送禮：' + await left());
+    if (!(await page.textContent('.resv')).includes('1 月預留的，還沒花')) bad.push('上個月沒花的沒顯示');
+    // 送禮不用了
+    const gid = await page.evaluate(() => resvs().find(v => v.name === '送禮').id);
+    await page.click(`[data-act="resv-edit"][data-id="${gid}"]`); await page.click('[data-act="resv-del"]'); await page.click('[data-act="resv-del"]');
+    await toastHas(page, '預留的錢放回'); await sheetOff(page);
+    if (await left() !== 30000) bad.push('不用了：' + await left());
+    // 生日餐 2 月才花掉：花費留著，刪除預留只拿掉連結
+    const bid = await page.evaluate(() => resvs().find(v => v.name === '生日餐').id);
+    await page.click(`.resv [data-act="resv-spend"][data-id="${bid}"]`); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (await left() !== 28000) bad.push('2 月花掉生日餐：' + await left());
+    await page.click(`[data-act="resv-edit"][data-id="${bid}"]`);
+    if (await page.$('#sheet [data-act="resv-spend"]')) bad.push('已花掉不該再有花掉了按鈕');
+    await page.click('[data-act="resv-del"]'); await page.click('[data-act="resv-del"]'); await toastHas(page, '花費紀錄還在'); await sheetOff(page);
+    const b = await book(page), t2 = b.tx.find(t => t.note === '生日餐' && !t.del && t.d.startsWith('2027-02'));
+    if (!t2 || t2.resv) bad.push('刪除預留後花費應該保留、連結拿掉：' + JSON.stringify(t2));
+    if (await left() !== 28000) bad.push('刪除預留不影響花費：' + await left());
+    await ctx.close();
+    result('H16 預留：先扣、花掉了改算實際（少花／多花）、刪花費回到預留、下個月到時候才扣、上個月沒花的看得到、不用了、刪預留保留花費', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
