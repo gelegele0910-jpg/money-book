@@ -868,6 +868,58 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H16 預留：先扣、花掉了改算實際（少花／多花）、刪花費回到預留、下個月到時候才扣、上個月沒花的看得到、不用了、刪預留保留花費', bad);
   }
 
+  // H17 動用存款：勾了才加進還可以花、一般轉帳不算、從投資轉出不用勾也不重複、取消勾選、明細顯示、提醒
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-save', name: '永豐', type: 'bank', init: 100000, o: 3 });
+      put('accounts', { id: 'a-inv', name: '定期定額', type: 'invest', init: 50000, o: 4 });
+      put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 20000, acc: 'a-bank', cat: 'c-salary' });
+      put('tx', { id: 'o1', kind: 'out', d: '2027-01-05', amt: 21000, acc: 'a-bank', cat: 'c-shop' }); render();
+    });
+    const left = () => page.evaluate(() => safeSpend().left);
+    if (await left() !== -1000) bad.push('一開始：' + await left());
+    // 一般轉帳（領現金）：不算
+    await page.click('#fab'); await page.click('[data-act="f-kind"][data-k="tr"]');
+    await page.selectOption('#f-acc', 'a-bank'); await page.selectOption('#f-to', 'a-cash'); await page.fill('#f-amt', '3000');
+    if (!(await page.$('[data-act="f-draw"]'))) bad.push('轉帳沒有動用存款選項');
+    await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (await left() !== -1000) bad.push('領現金不該算：' + await left());
+    // 動用存款：永豐 → 銀行 5000，勾選
+    await page.click('#fab'); await page.click('[data-act="f-kind"][data-k="tr"]');
+    await page.selectOption('#f-acc', 'a-save'); await page.selectOption('#f-to', 'a-bank'); await page.fill('#f-amt', '5000');
+    await page.click('[data-act="f-draw"]');
+    if (await page.getAttribute('[data-act="f-draw"]', 'aria-pressed') !== 'true') bad.push('勾選沒反應');
+    await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.left !== 4000 || ss.draw !== 5000) bad.push('動用存款後：' + JSON.stringify({ left: ss.left, draw: ss.draw }));
+    const card = (await page.textContent('.spend')).replace(/\s/g, '');
+    if (!card.includes('這個月動用了存款$5,000')) bad.push('沒有提醒：' + card.slice(0, 160));
+    await page.click('.spend summary');
+    if (!(await page.textContent('.spend')).replace(/\s/g, '').includes('從存款拿出來')) bad.push('怎麼算的沒有從存款拿出來');
+    if (!(await page.textContent('#main')).includes('動用存款')) bad.push('明細沒標動用存款');
+    const id = await page.evaluate(() => allTx().find(t => t.draw).id);
+    // 從投資轉出：沒有選項、加回一次
+    await page.click('#fab'); await page.click('[data-act="f-kind"][data-k="tr"]');
+    await page.selectOption('#f-acc', 'a-inv');
+    if (await page.$('[data-act="f-draw"]')) bad.push('從投資轉出不該有選項');
+    await page.selectOption('#f-to', 'a-bank'); await page.fill('#f-amt', '2000'); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (await left() !== 6000) bad.push('投資轉出加回一次：' + await left());
+    // 取消勾選
+    await page.click(`[data-act="tx-edit"][data-id="${id}"]`);
+    if (await page.getAttribute('[data-act="f-draw"]', 'aria-pressed') !== 'true') bad.push('修改時沒保留勾選');
+    await page.click('[data-act="f-draw"]'); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    if (await left() !== 1000) bad.push('取消勾選後：' + await left());
+    const b = await book(page);
+    if (b.tx.find(t => t.id === id).draw) bad.push('取消後還有 draw');
+    // 下個月不受影響
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 3)); await page.reload(); await page.waitForSelector('.hb');
+    if ((await page.evaluate(() => safeSpend().draw)) !== 0) bad.push('2 月不該有動用存款');
+    await ctx.close();
+    result('H17 動用存款：勾了才加進還可以花、領現金不算、投資轉出不重複、修改保留與取消、明細標示、提醒', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
