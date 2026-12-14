@@ -920,6 +920,65 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H17 動用存款：勾了才加進還可以花、領現金不算、投資轉出不重複、修改保留與取消、明細標示、提醒', bad);
   }
 
+  // H18 年度費用：每月平均先存、繳費月份提醒、用存好的錢付（只算差額）、提早繳之後不再存、今年已繳從下個月存、下一年重新存、刪除
+  {
+    const bad = [], { ctx, page } = await fresh(at(2026, 12, 14));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => { put('tx', { id: 's0', kind: 'in', d: '2026-12-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    const left = () => page.evaluate(() => safeSpend().left);
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click('[data-act="ann-new"]');
+    await page.click('[data-act="ann-save"]'); await toastHas(page, '請輸入名稱');
+    await page.fill('#y-name', '年度保費'); await page.fill('#y-amt', '7040');
+    if (await page.inputValue('#y-mon') !== '12') bad.push('預設月份應該是這個月');
+    if (!/全部從這個月的還可以花先扣掉/.test(await page.textContent('#y-sum'))) bad.push('沒勾已繳的摘要：' + await page.textContent('#y-sum'));
+    await page.click('[data-act="y-paid"]');
+    if (!/從 1 月開始，每個月先存 \$587，存 12 個月，2027 年 12 月剛好有 \$7,040/.test(await page.textContent('#y-sum'))) bad.push('摘要：' + await page.textContent('#y-sum'));
+    await page.click('[data-act="ann-save"]'); await toastHas(page, '每個月先存 $587'); await sheetOff(page);
+    if (await left() !== 30000) bad.push('12 月已繳不該扣：' + await left());
+    if (await page.evaluate(() => annDue().length)) bad.push('今年已繳不該提醒');
+    // 2027 年 1～11 月每月 587，12 月 583
+    const each = await page.evaluate(() => { const out = []; for (let k = 1; k <= 12; k++) out.push(annMonth('2027-' + String(k).padStart(2, '0')).save); return out; });
+    if (each.slice(0, 11).some(x => x !== 587) || each[11] !== 583 || each.reduce((a, b) => a + b, 0) !== 7040) bad.push('每月存：' + each);
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 5)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => { put('tx', { id: 's3', kind: 'in', d: '2027-03-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    if (await left() !== 29413) bad.push('3 月：' + await left());
+    let card = (await page.textContent('.spend')).replace(/\s/g, '');
+    if (!card.includes('已經先存年度費用$587')) bad.push('卡片：' + card.slice(0, 160));
+    await page.click('[data-act="go"][data-v="settings"]');
+    if (!/已存 \$1,761 \/ \$7,040/.test(await page.textContent('#main'))) bad.push('設定頁已存（1～3 月）');
+    // 12 月：提醒、記一筆繳費（實際 7100，多付 60）
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 12, 3)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => { put('tx', { id: 's12', kind: 'in', d: '2027-12-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); render(); });
+    if (!/年度保費 \$7,040/.test(await bub(page))) bad.push('沒提醒：' + await bub(page));
+    if (await left() !== 30000 - 583) bad.push('12 月繳費前：' + await left());
+    await page.click('.hb [data-act="ann-pay"]');
+    if (await page.inputValue('#f-amt') !== '7040' || !(await page.textContent('#sheet')).includes('2027 年 12 月的繳費')) bad.push('繳費表單沒帶好');
+    await page.fill('#f-amt', '7100'); await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    let ss = await page.evaluate(() => safeSpend());
+    if (ss.left !== 30000 - 583 - 60 || ss.other !== 0) bad.push('繳費後只扣多付的 60：' + JSON.stringify({ left: ss.left, other: ss.other, adj: ss.annAdj }));
+    if (/年度保費/.test(await bub(page))) bad.push('繳了還在提醒');
+    // 2028 年 1 月：重新存下一年
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2028, 1, 5)); await page.reload(); await page.waitForSelector('.hb');
+    if ((await page.evaluate(() => annMonth('2028-01').save)) !== 587) bad.push('下一年沒重新存');
+    // 提早繳：2028 年 3 月就繳了 → 4 月起不再存，3 月只算差額
+    const id = await page.evaluate(() => annuals()[0].id);
+    await page.evaluate(id => put('tx', { id: 'early', kind: 'out', d: '2028-03-10', amt: 7040, acc: 'a-bank', cat: 'c-other', ann: id, cy: '2028-12' }), id);
+    const e = await page.evaluate(() => [annMonth('2028-03').save, annMonth('2028-03').adj, annMonth('2028-04').save, annMonth('2028-12').save]);
+    if (e[0] !== 587 || e[1] !== 7040 - 587 * 3 || e[2] !== 0 || e[3] !== 0) bad.push('提早繳：' + e);
+    // 年中才設定：6 月設、12 月繳 → 存 7 個月剛好 7040；這個月就要繳且還沒繳 → 全部這個月扣
+    const mid = await page.evaluate(() => { const a = { amt: 7040, mon: 12, from: '2028-06', first: '2028-12' }, c = annCycle(a, '2028-12'); let x = 0; for (let k = c.S; k <= c.D; k = addMonth(k, 1)) x += annSave(a, c, k); return [c.n, x]; });
+    if (mid[0] !== 7 || mid[1] !== 7040) bad.push('年中設定：' + mid);
+    const now = await page.evaluate(() => { const a = { amt: 3000, mon: 1, from: '2028-01', first: '2028-01' }; return annSave(a, annCycle(a, '2028-01'), '2028-01'); });
+    if (now !== 3000) bad.push('這個月就要繳：' + now);
+    // 刪除：繳費紀錄照一般花費算
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click(`[data-act="ann-edit"][data-id="${id}"]`); await page.click('[data-act="ann-del"]'); await page.click('[data-act="ann-del"]'); await sheetOff(page);
+    if ((await page.evaluate(() => safeSpend('2028-03').other)) !== 7040) bad.push('刪除後繳費照一般花費算');
+    await ctx.close();
+    result('H18 年度費用：每月平均先存、今年已繳從下個月存、繳費月提醒、用存好的錢付只算差額、下一年重新存、提早繳不再存、刪除', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
