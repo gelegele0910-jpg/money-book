@@ -376,7 +376,7 @@ function newBook() {
       { id: 'a-bank', name: '銀行', type: 'bank', init: 0, o: 2, u: 1 }
     ],
     cats: DEFAULT_CATS.map((c, i) => ({ id: 'c-' + c[0], kind: c[1], ic: c[2], name: c[3], o: i + 1, u: 1 })),
-    tx: [], budgets: [], quick: [], rec: [], goals: [], resv: [], annual: [], annx: []
+    tx: [], budgets: [], quick: [], rec: [], goals: [], resv: [], annual: [], annx: [], settle: []
   };
 }
 
@@ -671,7 +671,7 @@ function runRecurring() {
  *  還沒到的固定收支＝這個月該記、但還沒有那筆紀錄的（被使用者刪掉的那個月不算）；轉帳不算 */
 const isInvAcc = id => ((findRec('accounts', id) || {}).type === 'invest');
 /** 轉帳對「可以花的錢」的影響：轉進投資帳戶＝這筆錢不能花（+），從投資帳戶轉出來＝可以花（-），其他轉帳 0 */
-const invFlow = t => t.kind === 'tr' ? (isInvAcc(t.to) && !isInvAcc(t.acc) ? +t.amt : isInvAcc(t.acc) && !isInvAcc(t.to) ? -t.amt : 0) : 0;
+const invFlow = t => t.kind === 'tr' && !t.settle ? (isInvAcc(t.to) && !isInvAcc(t.acc) ? +t.amt : isInvAcc(t.acc) && !isInvAcc(t.to) ? -t.amt : 0) : 0;
 function safeBase(m) {
   const r = { inGot: 0, inSoon: 0, fixGot: 0, fixSoon: 0, invGot: 0, invSoon: 0, other: 0, draw: 0, drawList: [], soon: [] };
   for (const t of monthTx(m)) {
@@ -1035,6 +1035,29 @@ const isFresh = () => !cfg.guided && !allTx().length;
 const qkLabel = q => `${h(catOf(q.cat).ic || '')} ${h(q.name)} ${fmt(q.amt)}`;
 /** 金額會變動、還沒確認的自動紀錄（舊的先問） */
 const varyTx = () => allTx().filter(t => t.vary === 1).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+/* ================= 月初結算 ================= */
+// 新的一個月：上個月「還可以花」剩下的錢，問要不要存到存款帳戶；超支就提醒這個月省一點。
+// 存了（有 tx.settle＝上個月的轉帳）或按「這次不用／知道了」（B.settle 有一筆 id＝上個月）就不再出現。
+const settleSkip = m => B.settle.some(r => r.id === m && !r.del);
+const settleTx = m => allTx().find(t => t.kind === 'tr' && t.settle === m);
+function settleDue() {
+  const m = addMonth(mOf(dstr()), -1);
+  if (settleSkip(m) || settleTx(m)) return null;
+  const r = safeSpend(m);
+  if (!(r.inGot > 0)) return null;           // 上個月沒有收入（還沒開始記帳），不結算
+  const lo = Math.round(r.left);
+  return lo ? { m, lo } : null;
+}
+/** 存到哪裡：上次選的 → 生活帳戶的補錢來源 → 第一個不是信用卡、投資的帳戶 */
+function settleAccs() {
+  const ok = a => a && !a.del && a.type !== 'card' && a.type !== 'invest';
+  const life = fillAccs()[0], last = findRec('accounts', cfg.lastAcc);
+  const from = life || (ok(last) ? last : accs().find(ok)) || accs()[0] || {};
+  const cand = [findRec('accounts', cfg.settleTo), life && findRec('accounts', life.fillFrom), ...accs()];
+  const to = cand.find(a => ok(a) && a.id !== from.id) || {};
+  return { from: from.id || '', to: to.id || '' };
+}
+
 function helperHtml() {
   const g = greet(), today = dstr(), n = allTx().filter(t => t.d === today && !t.rec).length;
   let mood = 'smile', say, sub = '';
@@ -1077,6 +1100,20 @@ function helperHtml() {
     if (mood !== 'joy') mood = 'alert';
     sub += `${sub ? '<br>' : ''}💡 <b>${h(fill.a.name)} 要補 ${money(fill.n.add)}</b>（從${h(accOf(fill.a.fillFrom).name)}轉過來）` +
       `<span class="qk"><button class="mini" data-act="fill-tr" data-id="${h(fill.a.id)}">記一筆轉帳</button><button class="mini add" data-act="fill-skip" data-id="${h(fill.a.id)}">這個月不用</button></span>`;
+  }
+  // 月初結算：上個月的餘款要不要存起來
+  const sd = settleDue();
+  if (sd && !(just && !just.del)) {
+    const mn = +sd.m.slice(5) + ' 月';
+    if (sd.lo > 0) {
+      if (mood !== 'joy') mood = 'joy';
+      sub += `${sub ? '<br>' : ''}🧮 上個月（${mn}）還剩 <b>${money(sd.lo)}</b>！要存起來嗎？` +
+        `<span class="qk"><button class="mini" data-act="settle-save">存起來</button><button class="mini add" data-act="settle-skip">這次不用</button></span>`;
+    } else {
+      if (mood !== 'joy') mood = 'think';
+      sub += `${sub ? '<br>' : ''}🧮 上個月（${mn}）超支了 <b>${money(-sd.lo)}</b>，這個月要省一點喔` +
+        `<span class="qk"><button class="mini" data-act="settle-skip">知道了</button></span>`;
+    }
   }
   // 年度費用：繳費的月份提醒
   const ad = annDue()[0];
@@ -1437,7 +1474,7 @@ function vSettings() {
 function txForm(t) {
   const a = accs();
   const acc = t ? t.acc : (a.find(x => x.id === cfg.lastAcc) || a[0] || {}).id;
-  return t ? { id: t.id, kind: t.kind, amt: String(t.amt), cat: t.cat || '', acc: t.acc, to: t.to || '', d: t.d, note: t.note || '', rec: t.rec || '', resv: t.resv || '', draw: t.draw ? 1 : 0, ann: t.ann || '', cy: t.cy || '' }
+  return t ? { id: t.id, kind: t.kind, amt: String(t.amt), cat: t.cat || '', acc: t.acc, to: t.to || '', d: t.d, note: t.note || '', rec: t.rec || '', resv: t.resv || '', draw: t.draw ? 1 : 0, ann: t.ann || '', cy: t.cy || '', settle: t.settle || '' }
     : { id: '', kind: 'out', amt: '', cat: (cats('out')[0] || {}).id || '', acc, to: (a.find(x => x.id !== acc) || {}).id || '', d: dstr(), note: '', rec: '' };
 }
 function accOptions(sel) {
@@ -1467,6 +1504,7 @@ function sTx() {
 }
 /** 轉帳：這筆是不是動用存款（從投資帳戶轉出本來就會算，不用勾） */
 function drawField(f) {
+  if (f.kind === 'tr' && f.settle) return `<p class="rvnote">🧮 <b>${+f.settle.slice(5)} 月的餘款</b>存起來：只是搬錢，不影響這個月可以花的錢 <button class="chip" data-act="f-unsettle">不是</button></p>`;
   if (f.kind !== 'tr' || isInvAcc(f.acc)) return '';
   return `<button class="chk${f.draw ? ' on' : ''}" data-act="f-draw" aria-pressed="${f.draw ? 'true' : 'false'}"><span class="box">${f.draw ? '✓' : ''}</span><span>這筆是<b>動用存款</b>（加進這個月可以花的錢）<small>從存款拿錢出來補生活費時勾；每月轉生活費、領現金只是搬錢，不用勾</small></span></button>`;
 }
@@ -2041,6 +2079,7 @@ const ACT = {
     }
     if (f.kind === 'tr') rec.to = f.to; else rec.cat = f.cat;
     if (f.kind === 'tr' && f.draw && !isInvAcc(f.acc)) rec.draw = 1;
+    if (f.kind === 'tr' && /^\d{4}-\d{2}$/.test(f.settle || '')) { rec.settle = f.settle; delete rec.draw; if (!was) { cfg.settleTo = f.to; } }
     const ya = f.ann && f.kind === 'out' && findRec('annual', f.ann);
     if (ya && !ya.del && /^\d{4}-\d{2}$/.test(f.cy || '')) { rec.ann = ya.id; rec.cy = f.cy; }
     const rv = f.resv && f.kind === 'out' && findRec('resv', f.resv);
@@ -2062,6 +2101,7 @@ const ACT = {
     }
     toast(up.length ? (up[0].lv === 2 ? '⚠ ' : '! ') + budgetMsg(up[0]) : f.id ? '已修改' : '記好了！', up.length ? 4000 : 0);
   },
+  'f-unsettle'() { U.f.settle = ''; renderSheet(); },
   'f-unresv'() { U.f.resv = ''; renderSheet(); },
   fold(el) { const c = el.closest('.card'); if (!c) return; setFold(c, !c.classList.contains('folded')); saveCfg(); },
   'fold-all'(el) { for (const c of document.querySelectorAll('#main .card[data-fold]')) setFold(c, el.dataset.k === '1'); saveCfg(); },
@@ -2190,6 +2230,16 @@ const ACT = {
     const n = fillNeed(a), f = txForm();
     Object.assign(f, { kind: 'tr', acc: a.fillFrom, to: a.id, amt: n.add ? String(n.add) : '', note: '生活費' });
     openSheet('tx', f);
+  },
+  'settle-save'() {
+    const st = settleDue(); if (!st || st.lo <= 0) return;
+    const a = settleAccs(), f = txForm();
+    Object.assign(f, { kind: 'tr', acc: a.from || f.acc, to: a.to || f.to, amt: String(st.lo), note: `${+st.m.slice(5)} 月餘款存起來`, settle: st.m });
+    openSheet('tx', f);
+  },
+  'settle-skip'() {
+    const st = settleDue(); if (!st) return;
+    put('settle', { id: st.m }); render(); toast(st.lo > 0 ? '好的，這次不存' : '加油！這個月一起省一點 💪');
   },
   'fill-skip'(el) { const a = findRec('accounts', el.dataset.id); if (a) { put('accounts', Object.assign({}, a, { fillSkip: mOf(dstr()) })); render(); toast('好的，這個月不提醒了'); } },
   'card-pay'(el) {

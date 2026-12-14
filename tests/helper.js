@@ -1077,6 +1077,59 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H20 固定轉帳跟著年度費用：每月自動算、只算轉入帳戶繳的、提前存入後變少、0 的月份不記、不影響還可以花、換回固定金額', bad);
   }
 
+  // H21 月初結算：上個月剩的錢問要不要存起來（點一下開好轉帳）、存了或這次不用就不再問、刪掉轉帳會再問、超支提醒、不影響這個月可以花
+  {
+    const bad = [], { ctx, page } = await fresh(at(2026, 12, 3));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-post', name: '郵局', type: 'bank', init: 0, o: 3, fillDay: 2, fillFrom: 'a-yf' });
+      put('accounts', { id: 'a-yf', name: '永豐', type: 'bank', init: 0, o: 4 });
+      put('accounts', { id: 'a-inv', name: '定期定額', type: 'invest', init: 0, o: 5 });
+      put('tx', { id: 's1', kind: 'in', d: '2026-12-01', amt: 30000, acc: 'a-post', cat: 'c-salary' });
+      put('tx', { id: 'e1', kind: 'out', d: '2026-12-10', amt: 25000, acc: 'a-post', cat: 'c-food' }); render();
+    });
+    if (/上個月/.test(await page.textContent('.hb'))) bad.push('12 月不該結算（11 月沒有收入）');
+    // 1 月：上個月還剩 5000
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 2)); await page.reload(); await page.waitForSelector('.hb');
+    let hb = await page.textContent('.hb');
+    if (!/上個月（12 月）還剩 \$5,000/.test(hb)) bad.push('1 月沒提醒餘款：' + hb);
+    const before = await page.evaluate(() => safeSpend().left);
+    await page.click('[data-act="settle-save"]');
+    const f = await page.evaluate(() => U.f);
+    if (f.kind !== 'tr' || f.acc !== 'a-post' || f.to !== 'a-yf' || f.amt !== '5000' || f.settle !== '2026-12') bad.push('轉帳沒填好：' + JSON.stringify(f));
+    if (await page.$('[data-act="f-draw"]')) bad.push('結算轉帳不該出現動用存款');
+    if (!/12 月的餘款/.test(await page.textContent('#sheet'))) bad.push('轉帳視窗沒標示餘款');
+    await page.click('[data-act="tx-save"]'); await sheetOff(page);
+    hb = await page.textContent('.hb');
+    if (/上個月/.test(hb)) bad.push('存了還在提醒');
+    if ((await page.evaluate(() => safeSpend().left)) !== before) bad.push('存起來不該影響這個月可以花');
+    if ((await page.evaluate(() => safeSpend('2026-12').left)) !== 5000) bad.push('上個月的可以花不該變');
+    if ((await page.evaluate(() => cfg.settleTo)) !== 'a-yf') bad.push('沒記住存到哪裡');
+    // 刪掉那筆轉帳 → 又會問
+    await page.evaluate(() => { const t = allTx().find(x => x.settle); put('tx', { id: t.id, del: 1 }); render(); });
+    if (!/還剩 \$5,000/.test(await page.textContent('.hb'))) bad.push('刪掉轉帳後要再問');
+    // 這次不用 → 不再問（重新整理也一樣）
+    await page.click('[data-act="settle-skip"]');
+    await page.reload(); await page.waitForSelector('.hb');
+    if (/上個月/.test(await page.textContent('.hb'))) bad.push('這次不用之後還在問');
+    // 存到投資帳戶也不從這個月扣
+    await page.evaluate(() => { put('tx', { id: 'st2', kind: 'tr', d: '2027-01-02', amt: 1000, acc: 'a-post', to: 'a-inv', settle: '2026-12' }); });
+    if ((await page.evaluate(() => safeSpend().left)) !== before) bad.push('存到投資帳戶不該從這個月扣');
+    // 2 月：1 月超支 → 提醒，知道了就不再出現
+    await page.evaluate(() => {
+      put('tx', { id: 's2', kind: 'in', d: '2027-01-05', amt: 1000, acc: 'a-post', cat: 'c-salary' });
+      put('tx', { id: 'e2', kind: 'out', d: '2027-01-06', amt: 3000, acc: 'a-post', cat: 'c-food' });
+    });
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 1)); await page.reload(); await page.waitForSelector('.hb');
+    hb = await page.textContent('.hb');
+    if (!/上個月（1 月）超支了 \$2,000/.test(hb)) bad.push('超支沒提醒：' + hb);
+    if (await page.$('[data-act="settle-save"]')) bad.push('超支不該有存起來');
+    await page.click('[data-act="settle-skip"]');
+    if (/上個月/.test(await page.textContent('.hb'))) bad.push('知道了之後還在');
+    await ctx.close();
+    result('H21 月初結算：上個月餘款點一下開好轉帳、存了或這次不用就不再問、刪掉轉帳會再問、超支提醒、不影響這個月可以花', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);
