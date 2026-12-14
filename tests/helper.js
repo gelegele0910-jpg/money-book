@@ -979,6 +979,57 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H18 年度費用：每月平均先存、今年已繳從下個月存、繳費月提醒、用存好的錢付只算差額、下一年重新存、提早繳不再存、刪除', bad);
   }
 
+  // H19 提前存入年度費用：存一部分之後每月少存、全部存滿之後不用再存、從還可以花扣掉、繳費只算差額、刪除提前存入、預覽與上限
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 10));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' });
+      put('tx', { id: 'b1', kind: 'in', d: '2027-01-08', amt: 20000, acc: 'a-bank', cat: 'c-salary', note: '獎金' });
+      put('annual', { id: 'y-car', name: '車險', amt: 16018, mon: 5, acc: 'a-bank', cat: 'c-other', from: '2027-01', first: '2027-05', o: 1 }); render();
+    });
+    const sched = () => page.evaluate(() => { const a = findRec('annual', 'y-car'); return [1, 2, 3, 4, 5].map(k => annSave(a, annCycle(a, '2027-05'), '2027-0' + k)); });
+    let sc = await sched();
+    if (sc.join() !== '3204,3204,3204,3204,3202') bad.push('原本每月：' + sc);
+    if ((await page.evaluate(() => safeSpend().left)) !== 50000 - 3204) bad.push('1 月還可以花：' + await page.evaluate(() => safeSpend().left));
+    await page.click('[data-act="go"][data-v="settings"]');
+    await page.click('[data-act="ann-edit"][data-id="y-car"]');
+    if (!/已存 \$3,204 \/ \$16,018，還差 \$12,814/.test(await page.textContent('#sheet'))) bad.push('編輯視窗進度：' + (await page.textContent('#sheet')).slice(0, 200));
+    await page.click('[data-act="annx-new"]');
+    await page.fill('#x-amt', '20000');
+    if (!/最多只要再存 \$12,814/.test(await page.textContent('#x-prev'))) bad.push('上限預覽');
+    await page.click('[data-act="annx-save"]'); await toastHas(page, '最多只要再存 $12,814');
+    await page.fill('#x-amt', '10000');
+    if (!/存入後還差 \$2,814，之後每月大約只要存 \$704/.test(await page.textContent('#x-prev'))) bad.push('預覽：' + await page.textContent('#x-prev'));
+    await page.click('[data-act="annx-save"]'); await toastHas(page, '已存入 $10,000，之後每月只要存 $704');
+    if (!(await page.textContent('#sheet')).includes('1 月提前存入')) bad.push('回到編輯視窗沒看到提前存入');
+    sc = await sched();
+    if (sc[0] !== 13204 || sc.slice(1).reduce((a, b) => a + b, 0) !== 2814 || sc[1] !== 704) bad.push('存一部分後：' + sc);
+    if ((await page.evaluate(() => safeSpend().left)) !== 50000 - 13204) bad.push('1 月還可以花扣掉提前存入：' + await page.evaluate(() => safeSpend().left));
+    // 全部存滿
+    await page.click('[data-act="annx-new"]'); await page.click('[data-act="annx-fill"]');
+    if (await page.inputValue('#x-amt') !== '2814') bad.push('全部存滿金額：' + await page.inputValue('#x-amt'));
+    await page.click('[data-act="annx-save"]'); await toastHas(page, '存滿了');
+    sc = await sched();
+    if (sc.join() !== '16018,0,0,0,0') bad.push('存滿後：' + sc);
+    if ((await page.$('#sheet [data-act="annx-new"]'))) bad.push('存滿了不該再有提前存入');
+    await page.keyboard.press('Escape'); await sheetOff(page);
+    if (!/已經存滿了/.test(await page.textContent('#main'))) bad.push('設定頁沒顯示存滿');
+    // 5 月繳費 16018：只算差額 0
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 5, 3)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => { put('tx', { id: 's5', kind: 'in', d: '2027-05-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' }); put('tx', { id: 'pay', kind: 'out', d: '2027-05-03', amt: 16018, acc: 'a-bank', cat: 'c-other', ann: 'y-car', cy: '2027-05' }); });
+    if ((await page.evaluate(() => safeSpend().left)) !== 30000) bad.push('5 月繳費後：' + await page.evaluate(() => safeSpend().left));
+    // 刪除提前存入（回到 1 月看）：恢復每月平均
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 20)); await page.reload(); await page.waitForSelector('.hb');
+    await page.evaluate(() => put('tx', { id: 'pay', del: 1 }));
+    await page.click('[data-act="go"][data-v="settings"]'); await page.click('[data-act="ann-edit"][data-id="y-car"]');
+    for (let i = 0; i < 2; i++) { const d = await page.$('#sheet [data-act="annx-del"]'); await d.click(); await page.click('#sheet [data-act="annx-del"]'); await toastHas(page, '已刪除提前存入'); }
+    sc = await sched();
+    if (sc.join() !== '3204,3204,3204,3204,3202') bad.push('刪除後：' + sc);
+    await ctx.close();
+    result('H19 提前存入年度費用：存一部分後每月少存、全部存滿不用再存、從還可以花扣掉、繳費只算差額、上限與預覽、刪除', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);

@@ -374,7 +374,7 @@ function newBook() {
       { id: 'a-bank', name: '銀行', type: 'bank', init: 0, o: 2, u: 1 }
     ],
     cats: DEFAULT_CATS.map((c, i) => ({ id: 'c-' + c[0], kind: c[1], ic: c[2], name: c[3], o: i + 1, u: 1 })),
-    tx: [], budgets: [], quick: [], rec: [], goals: [], resv: [], annual: []
+    tx: [], budgets: [], quick: [], rec: [], goals: [], resv: [], annual: [], annx: []
   };
 }
 
@@ -724,21 +724,37 @@ function annCycle(a, D) {
   return { D, S, n, per: Math.round(+a.amt / n) };
 }
 /** 某一期在月份 m 要存多少（m 不在這一期＝0） */
-function annSave(a, c, m) {
-  if (m < c.S || m > c.D || (a.first && c.D < a.first)) return 0;
-  const pay = annPay(a, c.D); if (pay && mOf(pay.d) < m) return 0;
-  return m === c.D ? r2(+a.amt - c.per * (c.n - 1)) : c.per;
+/** 提前存入（B.annx：{ann, cy 那一期的繳費月, m 存入的月份, amt}） */
+const annExtras = (id, D) => live('annx').filter(x => x.ann === id && x.cy === D && amtOk(+x.amt) && /^\d{4}-\d{2}$/.test(x.m || ''));
+/** 一期的存錢表：每個月的 reg（照月平均）與 ex（提前存入）。提前存入的那個月照常存，剩下的再平均分給之後的月份 */
+function annSched(a, c) {
+  const xs = annExtras(a.id, c.D), pay = annPay(a, c.D), payM = pay && mOf(pay.d), skip = a.first && c.D < a.first, out = {};
+  let per = c.per, acc = 0, k = xs.reduce((s, x) => x.m < s ? x.m : s, c.S);
+  for (; k <= c.D; k = addMonth(k, 1)) {
+    if (payM && payM < k) break;
+    const ex = r2(xs.filter(x => x.m === k).reduce((t, x) => t + +x.amt, 0));
+    let reg = 0;
+    if (k >= c.S && !skip) { const rem = r2(Math.max(0, +a.amt - acc)); reg = k === c.D ? rem : Math.min(per, rem); }
+    acc = r2(acc + reg + ex);
+    if (ex) { const nx = addMonth(k, 1), left = nx > c.D ? 0 : monDiff(nx < c.S ? c.S : nx, c.D) + 1; per = left ? Math.round(Math.max(0, +a.amt - acc) / left) : 0; }
+    if (reg || ex) out[k] = { reg, ex };
+  }
+  return out;
 }
+function annSave(a, c, m) { const x = annSched(a, c)[m]; return x ? r2(x.reg + x.ex) : 0; }
 /** 那一期繳費的紀錄 */
 const annPay = (a, D) => allTx().find(t => t.ann === a.id && t.cy === D && t.kind === 'out');
 /** 那一期到月份 m（含）存了多少 */
-function annSaved(a, c, m) { let x = 0; for (let k = c.S; k <= m && k <= c.D; k = addMonth(k, 1)) x += annSave(a, c, k); return r2(x); }
+function annSaved(a, c, m) { let x = 0; for (const [k, v] of Object.entries(annSched(a, c))) if (k <= m) x += v.reg + v.ex; return r2(x); }
 /** 月份 m：要存的清單、合計，和這個月繳費的差額（實際繳的－已經存的） */
 function annMonth(m) {
   const list = []; let save = 0, adj = 0, paid = [];
   for (const a of annuals()) {
-    const c = annCycle(a, annDueOf(a, m)), v = annSave(a, c, m);
-    if (v) { list.push({ id: a.id, name: a.name, amt: v, D: c.D }); save += v; }
+    const Ds = new Set([annDueOf(a, m), ...live('annx').filter(x => x.ann === a.id && x.m === m).map(x => x.cy)]);
+    for (const D of Ds) {
+      const x = annSched(a, annCycle(a, D))[m];
+      if (x) { const v = r2(x.reg + x.ex); list.push({ id: a.id, name: a.name + (x.ex ? '（含提前存入）' : ''), amt: v, D }); save += v; }
+    }
   }
   for (const t of monthTx(m)) {
     const a = annOf(t); if (!a || !/^\d{4}-\d{2}$/.test(t.cy || '')) continue;
@@ -748,11 +764,15 @@ function annMonth(m) {
   return { list, save: r2(save), adj: r2(adj), paid };
 }
 /** 設定頁與表單的說明 */
+/** 現在正在存的那一期 */
+const annNow = a => { const cur = mOf(dstr()), D = a.first && annDueOf(a, cur) < a.first ? a.first : annDueOf(a, cur); return annCycle(a, D); };
+/** 那一期之後（下個月起）每月要存多少 */
+function annNext(a, c) { const cur = mOf(dstr()), sc = annSched(a, c); for (let k = addMonth(cur, 1); k <= c.D; k = addMonth(k, 1)) if (k >= c.S) return sc[k] ? sc[k].reg : 0; return 0; }
 function annLine(a) {
-  const cur = mOf(dstr()), D = a.first && annDueOf(a, cur) < a.first ? a.first : annDueOf(a, cur), c = annCycle(a, D), pay = annPay(a, D);
+  const cur = mOf(dstr()), c = annNow(a), D = c.D, pay = annPay(a, D);
   if (pay) return `${+D.slice(0, 4)} 年 ${a.mon} 月的 ${money(pay.amt)} 繳好了 ✓`;
-  const got = cur >= c.S ? annSaved(a, c, cur) : 0;
-  return `每年 ${a.mon} 月繳 ${money(a.amt)} · 每月先存 ${money(c.per)} · 已存 ${money(got)} / ${money(a.amt)}`;
+  const got = annSaved(a, c, cur), full = got >= +a.amt;
+  return `每年 ${a.mon} 月繳 ${money(a.amt)} · ${full ? '已經存滿了 🎉' : `每月先存 ${money(cur < c.S ? c.per : (annSched(a, c)[cur] || {}).reg || annNext(a, c))}`} · 已存 ${money(got)} / ${money(a.amt)}`;
 }
 function annSummary(f) {
   const amt = calcAmt(f.amt), mon = +f.mon, cur = mOf(dstr());
@@ -772,11 +792,39 @@ function sAnn() {
     `<label class="f" for="y-acc">從哪個帳戶繳</label><select class="txt" id="y-acc" data-f="acc">${accOptions(f.acc)}</select>` +
     `<label class="f">分類</label><div class="chips">` + cats('out').map(c => `<button class="chip${c.id === f.cat ? ' on' : ''}" data-act="y-cat" data-id="${h(c.id)}">${h(c.ic || '')} ${h(c.name)}</button>`).join('') + `</div>` +
     (!f.id && dueNow ? `<button class="chk${f.paid ? ' on' : ''}" data-act="y-paid" aria-pressed="${f.paid ? 'true' : 'false'}"><span class="box">${f.paid ? '✓' : ''}</span><span>今年 ${+f.mon} 月的已經繳了<small>勾了就從下個月開始存明年的；沒勾的話，這個月的會全部先扣掉</small></span></button>` : '') +
-    `<p class="muted" id="y-sum">${annSummary(f)}</p>` +
+    `<p class="muted" id="y-sum">${annSummary(f)}</p>` + annExtraBox(f) +
     `<div class="btns"><button class="btn pri" data-act="ann-save">儲存</button>` +
     (f.id ? `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="ann-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
     `<button class="btn" data-act="close">取消</button></div>` +
     `<p class="muted">存的錢不用真的轉走，留在銀行就好。到了繳費的月份，本本會提醒你，按「記一筆繳費」用存好的錢付，不會讓那個月的還可以花突然變少。</p>`;
+}
+/** 編輯視窗裡：這一期的提前存入 */
+function annExtraBox(f) {
+  const a = f.id && findRec('annual', f.id); if (!a || a.del) return '';
+  const c = annNow(a), cur = mOf(dstr()); if (annPay(a, c.D)) return '';
+  const got = annSaved(a, c, cur), need = r2(Math.max(0, +a.amt - got)), xs = annExtras(a.id, c.D);
+  return `<div class="resv"><div class="rvh"><b>💰 提前存入</b>${need > 0 ? `<button class="mini add" data-act="annx-new" data-id="${h(a.id)}">＋ 提前存入</button>` : ''}</div>` +
+    `<p class="muted">${+c.D.slice(0, 4)} 年 ${a.mon} 月這一期：已存 ${money(got)} / ${money(a.amt)}${need > 0 ? `，還差 ${money(need)}` : '，存滿了 🎉'}</p>` +
+    xs.map(x => `<div class="setrow"><span class="nm">${+x.m.slice(5)} 月提前存入</span><span>${money(x.amt)}</span><button class="mini" data-act="annx-del" data-id="${h(x.id)}">${U.arm === 'x:' + x.id ? '再按一次' : '刪除'}</button></div>`).join('') + `</div>`;
+}
+function sAnnx() {
+  const f = U.f, a = findRec('annual', f.ann), c = annNow(a), cur = mOf(dstr()), got = annSaved(a, c, cur), need = r2(Math.max(0, +a.amt - got));
+  return `<h2>提前存入「${h(a.name)}」</h2>` +
+    `<p class="muted">${+c.D.slice(0, 4)} 年 ${a.mon} 月要繳 ${money(a.amt)}，已存 ${money(got)}，還差 <b>${money(need)}</b>。</p>` +
+    `<label class="f" for="x-amt">這次存入多少</label><input class="txt amtin" id="x-amt" data-f="amt" inputmode="decimal" autocomplete="off" value="${h(f.amt)}" placeholder="例如：10000">` +
+    `<div class="chips"><button class="chip" data-act="annx-fill">全部存滿 ${money(need)}</button></div>` +
+    `<p class="muted" id="x-prev">${annxPreview(f)}</p>` +
+    `<div class="btns"><button class="btn pri" data-act="annx-save">存入</button><button class="btn" data-act="ann-back">返回</button></div>` +
+    `<p class="muted">存入的錢會從這個月的「還可以花」先扣掉（例如剛好有一筆額外收入），之後的月份就少存一點。錢留在銀行就好，或轉到你放年度費用的帳戶。</p>`;
+}
+function annxPreview(f) {
+  const a = findRec('annual', f.ann), c = annNow(a), cur = mOf(dstr()), got = annSaved(a, c, cur), need = r2(Math.max(0, +a.amt - got)), v = calcAmt(f.amt);
+  if (!String(f.amt).trim()) return '';
+  if (!amtOk(v)) return '金額看不懂，請再檢查一次';
+  if (v > need + 0.001) return `最多只要再存 ${money(need)}`;
+  if (v >= need) return '存入後就存滿了，之後的月份不用再存 🎉';
+  const nx = addMonth(cur, 1), left = nx > c.D ? 0 : monDiff(nx < c.S ? c.S : nx, c.D) + 1;
+  return `存入後還差 ${money(r2(need - v))}，${left ? `之後每月大約只要存 ${money(Math.round((need - v) / left))}` : '要記得在繳費前補上'}`;
 }
 /** 這個月要繳、還沒繳的年度費用 */
 const annDue = () => { const cur = mOf(dstr()); return annuals().filter(a => +cur.slice(5) === a.mon && !(a.first && cur < a.first) && !annPay(a, cur)); };
@@ -1623,7 +1671,7 @@ function itemCheck(f) {
 
 /* ================= 繪製 ================= */
 const VIEWS = { list: vList, report: vReport, budget: vBudget, accounts: vAccounts, settings: vSettings };
-const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon, goal: sGoal, plan: sPlan, resv: sResv, ann: sAnn };
+const SHEETS = { tx: sTx, acc: sAcc, cat: sCat, guide: sGuide, quick: sQuick, rec: sRec, recon: sRecon, goal: sGoal, plan: sPlan, resv: sResv, ann: sAnn, annx: sAnnx };
 function keepFocus(fn) {
   const a = document.activeElement, key = a && a.dataset && (a.dataset.in || a.dataset.cfg);
   const sel = key && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
@@ -2008,6 +2056,24 @@ const ACT = {
     put('annual', a);
     closeSheet(); toast(old ? '已儲存' : `好的！每個月先存 ${money(annCycle(a, a.first).per)}，到時候就有 ${money(amt)}`);
   },
+  'annx-new'(el) { const a = findRec('annual', el.dataset.id); if (!a) return; U.annBack = { ...U.f }; openSheet('annx', { ann: a.id, amt: '' }); },
+  'annx-fill'() { const a = findRec('annual', U.f.ann), c = annNow(a); U.f.amt = String(r2(Math.max(0, +a.amt - annSaved(a, c, mOf(dstr()))))); renderSheet(); },
+  'ann-back'() { const b = U.annBack; U.annBack = null; if (b) openSheet('ann', b); else closeSheet(); },
+  'annx-save'() {
+    const f = U.f, a = findRec('annual', f.ann), c = annNow(a), cur = mOf(dstr()), need = r2(Math.max(0, +a.amt - annSaved(a, c, cur))), v = calcAmt(f.amt);
+    if (!amtOk(v)) { toast(String(f.amt).trim() ? '金額看不懂，請再檢查一次' : '請輸入要存入多少'); return; }
+    if (v > need + 0.001) { toast(`最多只要再存 ${money(need)}`); return; }
+    put('annx', { id: 'x-' + uid(), ann: a.id, cy: c.D, m: cur, amt: v });
+    const back = U.annBack; U.annBack = null;
+    sfx('coin'); closeSheet();
+    toast(annSaved(a, c, cur) >= +a.amt ? `「${a.name}」存滿了！之後不用再存 🎉` : `已存入 ${money(v)}，之後每月只要存 ${money(annNext(a, c))}`, 4000);
+    if (back) openSheet('ann', back);
+  },
+  'annx-del'(el) {
+    const id = el.dataset.id;
+    if (U.arm !== 'x:' + id) { U.arm = 'x:' + id; renderSheet(); return; }
+    put('annx', Object.assign({}, findRec('annx', id), { del: 1 })); U.arm = ''; renderSheet(); toast('已刪除提前存入');
+  },
   'ann-del'() {
     if (U.arm !== 'del') { U.arm = 'del'; renderSheet(); return; }
     put('annual', Object.assign({}, findRec('annual', U.f.id), { del: 1 })); closeSheet(); toast('已刪除，繳費紀錄還在');
@@ -2262,6 +2328,7 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.snd) { cfg[el.dataset.snd] = Math.max(5, Math.min(100, +el.value || 40)); saveCfg(); sndVol(); return; }
   if (U.sheet === 'plan' && el.dataset.pl && U.f) { const r = U.f.rows[+el.dataset.pl]; if (r) r.v = el.value; const ft = $('#pl-foot'); if (ft) ft.innerHTML = planFoot(U.f); return; }
+  if (U.sheet === 'annx' && el.dataset.f && U.f) { U.f.amt = el.value; const xp = $('#x-prev'); if (xp) xp.textContent = annxPreview(U.f); return; }
   if (U.sheet === 'ann' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; if (el.dataset.f === 'mon') { renderSheet(); return; } const ys = $('#y-sum'); if (ys) ys.textContent = annSummary(U.f); return; }
   if (U.sheet === 'goal' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const gs = $('#g-sum'); if (gs) gs.textContent = goalSummary(U.f); return; }
   if (U.sheet === 'recon' && el.dataset.f && U.f) { U.f[el.dataset.f] = el.value; const pv = $('#r-prev'); if (pv) pv.innerHTML = reconPreview(U.f); return; }

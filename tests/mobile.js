@@ -31,12 +31,14 @@ const SCENES = [
   ['動用存款', async p => { await p.evaluate(() => { put('accounts', { id: 'a-sv', name: '永豐銀行（存款）', type: 'bank', init: 50000, o: 9 }); put('tx', { id: 'inc-dw', kind: 'in', d: dstr(), amt: 30000, acc: 'a-bank', cat: 'c-salary' }); put('tx', { id: 'dw', kind: 'tr', d: dstr(), amt: 5000, acc: 'a-sv', to: 'a-cash', draw: 1 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); await p.click('[data-act="f-kind"][data-k="tr"]'); await p.click('[data-act="f-draw"]'); }],
   ['年度費用視窗', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="ann-new"]'); await p.fill('#y-name', '汽車保險與牌照稅（全年）'); await p.fill('#y-amt', '7040'); }],
   ['年度費用提醒', async p => { await p.evaluate(() => { const m = mOf(dstr()); put('tx', { id: 'inc-an', kind: 'in', d: dstr(), amt: 30000, acc: 'a-bank', cat: 'c-salary' }); put('annual', { id: 'y-a', name: '年度保費（國泰人壽）', amt: 7040, mon: +m.slice(5), acc: 'a-bank', cat: 'c-other', from: addMonth(m, -11), first: m, o: 1 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); }],
-  ['設定全部收起', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="fold-all"][data-k="1"]'); }],
+  ['提前存入', async p => { await p.evaluate(() => { const m = mOf(dstr()); put('annual', { id: 'y-x', name: '汽車保險（富邦產險全險）', amt: 16018, mon: +addMonth(m, 4).slice(5), acc: 'a-bank', cat: 'c-other', from: m, first: addMonth(m, 4), o: 1 }); put('annx', { id: 'x-1', ann: 'y-x', cy: addMonth(m, 4), m, amt: 5000 }); render(); }); await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="ann-edit"][data-id="y-x"]'); await p.click('[data-act="annx-new"]'); await p.fill('#x-amt', '3000'); }],
   ['本本分預算', async p => { await p.evaluate(() => { put('tx', { id: 'inc-pl', kind: 'in', d: dstr(), amt: 64133, acc: 'a-bank', cat: 'c-salary' }); render(); }); await p.click('[data-act="go"][data-v="budget"]'); await p.click('[data-act="plan"]'); }],
   ['連結固定收支', async p => { await p.evaluate(() => { put('rec', { id: 'mort-m', name: '房貸（很長的名字測試換行）', kind: 'out', amt: 23456, acc: 'a-bank', cat: 'c-home', day: 25, from: mOf(dstr()), o: 9 }); render(); }); await p.click('[data-act="go"][data-v="list"]'); await p.click('#fab'); }],
   ['生活帳戶', async p => { await p.evaluate(() => { put('accounts', { id: 'a-post', name: '中華郵政生活費帳戶', type: 'bank', init: 1552, o: 8, fillDay: 1, fillFrom: 'a-bank' }); render(); }); await p.click('[data-act="go"][data-v="accounts"]'); }],
   ['生活帳戶視窗', async p => { await p.click('[data-act="go"][data-v="accounts"]'); await p.click('[data-act="acc-edit"]'); }],
-  ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }]
+  ['記好了', async p => { await p.click('[data-act="go"][data-v="list"]'); await p.click('.hb [data-act="qk"]'); }],
+  // 會把設定頁的卡片全部收起來（記在 cfg），放最後才不會影響別的畫面
+  ['設定全部收起', async p => { await p.click('[data-act="go"][data-v="settings"]'); await p.click('[data-act="fold-all"][data-k="1"]'); }]
 ];
 
 let fail = 0;
