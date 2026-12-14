@@ -318,6 +318,7 @@ html[data-skin="starry"] #tabs{ background:#22204a; border-top:1.5px solid rgba(
 .card.folded > h2{ margin-bottom:0; }
 .foldbar{ display:flex; justify-content:flex-end; gap:8px; margin:0 0 10px; }
 @media (prefers-reduced-motion: reduce){ .card > h2 > .fh .chev{ transition:none; } }
+.txt.ro{ display:flex; align-items:center; background:var(--soft); color:var(--ink2); }
 .rvnote{ margin:10px 0 0; padding:8px 10px; border-radius:10px; background:var(--soft); font-size:calc(14px*var(--fz)); }
 .spend .setrow > span:last-child{ font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
 /* 設定頁的外觀選擇 */
@@ -643,7 +644,7 @@ const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 /** 固定收支：日子到了自動記一筆。id 用「r-固定收支-月份」，好幾台裝置都記也只會有一筆；
  *  修改時間 u:1，使用者改過或刪掉（u 較大）一定贏，同步回來也不會復活 */
 function runRecurring() {
-  const t = dstr(), now = mOf(t), made = [];
+  const t = dstr(), now = mOf(t), made = [], n0 = B.tx.length;
   for (const r of recs()) {
     if (!/^\d{4}-\d{2}$/.test(r.from || '')) continue;
     const end = recEnd(r);
@@ -651,7 +652,9 @@ function runRecurring() {
       const d = recDate(r, m); if (d > t || (end && m > end)) break;
       const id = `r-${r.id}-${m}`;
       if (findRec('tx', id)) continue;
-      const tx = { id, kind: r.kind === 'in' ? 'in' : r.kind === 'tr' ? 'tr' : 'out', d, amt: r.amt, acc: r.acc, note: r.name, rec: r.id, u: 1 };
+      const fa = r.follow && r.kind === 'tr' ? annFollow(r.to, m).amt : null;
+      if (fa === 0) { B.tx.push({ id, del: 1, u: 1 }); continue; }
+      const tx = { id, kind: r.kind === 'in' ? 'in' : r.kind === 'tr' ? 'tr' : 'out', d, amt: fa != null ? fa : r.amt, acc: r.acc, note: r.name, rec: r.id, u: 1 };
       if (tx.kind === 'tr') { if (!r.to || r.to === r.acc) break; tx.to = r.to; } else tx.cat = r.cat;
       if (r.vary) tx.vary = 1;   // 金額會變動：記好後請使用者確認實際金額
       // 分期：備註加上第幾期，最後一期標記起來讓本本恭喜
@@ -659,7 +662,8 @@ function runRecurring() {
       B.tx.push(tx); made.push(tx);
     }
   }
-  if (made.length) { saveLocal(); markDirty(); U.recNew = (U.recNew || []).concat(made); }
+  if (made.length || B.tx.length !== n0) { saveLocal(); markDirty(); }
+  if (made.length) U.recNew = (U.recNew || []).concat(made);
   return made;
 }
 /** 這個月還可以花多少：收入（已入帳＋還沒入帳的固定收入）－固定支出（已扣＋還沒扣）－其他已經花掉的。
@@ -764,6 +768,16 @@ function annMonth(m) {
   return { list, save: r2(save), adj: r2(adj), paid };
 }
 /** 設定頁與表單的說明 */
+/** 從帳戶 accId 繳的年度費用，月份 m 照月平均要存的合計（提前存入不算，那是一次自己轉的） */
+function annFollow(accId, m) {
+  const list = [];
+  for (const a of annuals()) {
+    if (a.acc !== accId) continue;
+    const x = annSched(a, annCycle(a, annDueOf(a, m)))[m];
+    if (x && x.reg) list.push({ name: a.name, amt: x.reg });
+  }
+  return { amt: r2(list.reduce((t, x) => t + x.amt, 0)), list };
+}
 /** 現在正在存的那一期 */
 const annNow = a => { const cur = mOf(dstr()), D = a.first && annDueOf(a, cur) < a.first ? a.first : annDueOf(a, cur); return annCycle(a, D); };
 /** 那一期之後（下個月起）每月要存多少 */
@@ -1377,8 +1391,8 @@ function vSettings() {
       const nx = recNext(r), inst = r.n > 0 ? (recDone(r) ? `已繳完 ${r.n} 期 🎉` : `分期 ${recPaidNow(r)}/${r.n} 期 · 還剩 ${r.n - recPaidNow(r)} 期`) : '';
       const tr = r.kind === 'tr';
       return `<button class="row" data-act="rec-edit" data-id="${h(r.id)}"><span class="em" aria-hidden="true">${tr ? '🔁' : h(catOf(r.cat).ic || '🔁')}</span>` +
-        `<span class="mid"><div>${h(r.name)}</div><div class="muted">${inst ? inst + '<br>' : ''}每月 ${r.day >= 31 ? '月底' : r.day + ' 號'} · ${h(accOf(r.acc).name)}${tr ? ' → ' + h(accOf(r.to).name) : ''}${r.vary ? ' · 金額會變動' : ''}${nx ? ' · 下次 ' + md(nx) : ''}</div></span>` +
-        `<span class="amt ${tr ? '' : r.kind === 'in' ? 'in' : 'out'}">${tr ? '' : r.kind === 'in' ? '+' : '-'}${money(r.amt)}</span></button>`;
+        `<span class="mid"><div>${h(r.name)}</div><div class="muted">${inst ? inst + '<br>' : ''}每月 ${r.day >= 31 ? '月底' : r.day + ' 號'} · ${h(accOf(r.acc).name)}${tr ? ' → ' + h(accOf(r.to).name) : ''}${r.vary ? ' · 金額會變動' : ''}${r.follow && tr ? ' · 跟著年度費用' : ''}${nx ? ' · 下次 ' + md(nx) : ''}</div></span>` +
+        `<span class="amt ${tr ? '' : r.kind === 'in' ? 'in' : 'out'}">${tr ? '' : r.kind === 'in' ? '+' : '-'}${money(r.follow && tr ? annFollow(r.to, nx ? mOf(nx) : mOf(dstr())).amt : r.amt)}</span></button>`;
     }).join('') : '<p class="muted">還沒有固定收支</p>') +
     `<div class="btns"><button class="btn" data-act="rec-new">＋ 新增固定收支</button></div></div>` +
 
@@ -1602,7 +1616,8 @@ function itemFields(f, namePh, withTr) {
   if (f.cat && !catList.some(c => c.id === f.cat)) { const c = findRec('cats', f.cat); if (c && c.kind === f.kind) catList.push(c); }
   if (f.kind === 'tr') return `<div class="seg">` + ['out', 'in', 'tr'].map(k => `<button class="k-${k}${f.kind === k ? ' on' : ''}" data-act="i-kind" data-k="${k}">${KIND_ZH[k]}</button>`).join('') + `</div>` +
     `<div class="two"><div><label class="f" for="i-name">名稱</label><input class="txt" id="i-name" data-f="name" maxlength="20" value="${h(f.name)}" placeholder="例如：定期定額"></div>` +
-    `<div><label class="f" for="i-amt">金額</label><input class="txt" id="i-amt" data-f="amt" inputmode="decimal" value="${h(f.amt)}" placeholder="0"></div></div>` +
+    (f.follow ? `<div><label class="f">金額</label><div class="txt ro">自動計算</div></div></div>`
+      : `<div><label class="f" for="i-amt">金額</label><input class="txt" id="i-amt" data-f="amt" inputmode="decimal" value="${h(f.amt)}" placeholder="0"></div></div>`) +
     `<div class="two"><div><label class="f" for="i-acc">從</label><select class="txt" id="i-acc" data-f="acc">${accOptions(f.acc)}</select></div>` +
     `<div><label class="f" for="i-to">到</label><select class="txt" id="i-to" data-f="to">${accOptions(f.to)}</select></div></div>`;
   return `<div class="seg">` + (withTr ? ['out', 'in', 'tr'] : ['out', 'in']).map(k => `<button class="k-${k}${f.kind === k ? ' on' : ''}" data-act="i-kind" data-k="${k}">${KIND_ZH[k]}</button>`).join('') + `</div>` +
@@ -1622,8 +1637,8 @@ function sQuick() {
 function sRec() {
   const f = U.f;
   return `<h2>${f.id ? '修改固定收支' : '新增固定收支'}</h2>` + itemFields(f, '例如：房租', true) +
-    `<label class="f">每個月的金額</label><div class="seg">` + [['', '每個月一樣'], ['1', '會變動（記好後問我）']].map(([k, t]) =>
-      `<button class="${(f.vary ? '1' : '') === k ? 'on' : ''}" data-act="i-vary" data-k="${k}">${t}</button>`).join('') + `</div>` +
+    `<label class="f">每個月的金額</label><div class="seg">` + [['', '每個月一樣'], ['1', '會變動（記好後問我）'], ...(f.kind === 'tr' ? [['ann', '跟著年度費用']] : [])].map(([k, t]) =>
+      `<button class="${(f.follow ? 'ann' : f.vary ? '1' : '') === k ? 'on' : ''}" data-act="i-vary" data-k="${k}">${t}</button>`).join('') + `</div>` +
     `<label class="f" for="i-day">每月幾號</label><select class="txt" id="i-day" data-f="day">` +
     Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}"${+f.day === d ? ' selected' : ''}>${d === 31 ? '月底（31 號；小月記在最後一天）' : d + ' 號'}</option>`).join('') + `</select>` +
     `<label class="f">要記幾個月</label><div class="seg">` + [['always', '每個月一直記'], ['inst', '分期（繳完就停）']].map(([k, t]) =>
@@ -1635,10 +1650,19 @@ function sRec() {
     (f.id ? `<button class="btn ${U.arm === 'del' ? 'armed' : 'danger'}" data-act="rec-del">${U.arm === 'del' ? '再按一次刪除' : '刪除'}</button>` : '') +
     `<button class="btn" data-act="close">取消</button></div>`;
 }
+/** 跟著年度費用的轉帳：這個月、下個月各會轉多少 */
+function followSummary(f) {
+  const cur = mOf(dstr()), a = annFollow(f.to, cur), b = annFollow(f.to, addMonth(cur, 1)), to = accOf(f.to).name;
+  if (!annuals().some(x => x.acc === f.to)) return `目前沒有從「${h(to)}」繳的年度費用。先在年度費用把「從哪個帳戶繳」選成${h(to)}，這筆轉帳的金額就會跟著算；算出來是 0 的月份不會記。`;
+  const ls = x => x.list.map(y => `${h(y.name)} ${money(y.amt)}`).join('、');
+  return `每個月轉「從${h(to)}繳的年度費用」這個月要存的錢，提前存入、存滿、換下一年都會自動跟著變；算出來是 0 的月份不會記。<br>` +
+    `這個月：<b>${money(a.amt)}</b>${a.list.length ? `（${ls(a)}）` : ''}　下個月：<b>${money(b.amt)}</b>${b.list.length ? `（${ls(b)}）` : ''}<br>提前存入的錢請自己另外記一筆轉帳。`;
+}
 /** 固定收支視窗下面的說明：從哪天開始、分期到哪一期、總共多少 */
 function recSummary(f) {
   const day = Math.min(31, Math.max(1, parseInt(f.day, 10) || 1));
   const old = f.id && findRec('rec', f.id), from = old ? old.from : recFrom(day), r = { day, from };
+  if (f.follow && f.kind === 'tr') return followSummary(f);
   const vary = f.vary ? '記好後本本會問你實際金額，點「改金額」就能改。' : '';
   if (f.mode !== 'inst') return (f.id ? '修改只影響之後自動記的；已經記好的紀錄可以在明細裡改。' : `從 ${md(recDate(r, from))} 開始，每個月日子到了自動記一筆。`) + vary;
   const n = Number(String(f.n).trim()), paid = String(f.paid).trim() === '' ? 0 : Number(String(f.paid).trim()), amt = calcAmt(f.amt);
@@ -1652,14 +1676,14 @@ function recSummary(f) {
 function itemForm(r, extra) {
   const a = accs(), acc = r ? r.acc : (a.find(x => x.id === cfg.lastAcc) || a[0] || {}).id;
   const other = id => (a.find(x => x.id !== id) || {}).id || '';
-  return Object.assign(r ? { id: r.id, kind: r.kind === 'in' || r.kind === 'tr' ? r.kind : 'out', name: r.name || '', amt: String(r.amt), cat: r.cat || '', acc, to: r.to || other(acc), vary: r.vary ? 1 : 0 }
-    : { id: '', kind: 'out', name: '', amt: '', cat: (cats('out')[0] || {}).id || '', acc, to: other(acc), vary: 0 }, extra || {});
+  return Object.assign(r ? { id: r.id, kind: r.kind === 'in' || r.kind === 'tr' ? r.kind : 'out', name: r.name || '', amt: String(r.amt), cat: r.cat || '', acc, to: r.to || other(acc), vary: r.vary ? 1 : 0, follow: r.follow ? 1 : 0 }
+    : { id: '', kind: 'out', name: '', amt: '', cat: (cats('out')[0] || {}).id || '', acc, to: other(acc), vary: 0, follow: 0 }, extra || {});
 }
 /** 檢查快速按鈕／固定收支表單，回傳要存的欄位；不合格就提示並回傳 null */
 function itemCheck(f) {
-  const name = f.name.trim().slice(0, 20), v = calcAmt(f.amt);
+  const name = f.name.trim().slice(0, 20), fol = f.follow && f.kind === 'tr', v = fol ? annFollow(f.to, mOf(dstr())).amt : calcAmt(f.amt);
   if (!name) { toast('請輸入名稱'); return null; }
-  if (!amtOk(v)) { toast(f.amt.trim() ? '金額看不懂，請再檢查一次' : '請輸入金額'); return null; }
+  if (!fol && !amtOk(v)) { toast(f.amt.trim() ? '金額看不懂，請再檢查一次' : '請輸入金額'); return null; }
   if (!findRec('accounts', f.acc)) { toast('請選帳戶'); return null; }
   if (f.kind === 'tr') {
     if (!findRec('accounts', f.to) || f.to === f.acc) { toast('轉出和轉入要選不同的帳戶'); return null; }
@@ -2272,11 +2296,12 @@ const ACT = {
   },
   'i-kind'(el) {
     const f = U.f; f.kind = el.dataset.k;
+    if (f.kind !== 'tr') f.follow = 0;
     if (f.kind === 'tr') { if (!f.to || f.to === f.acc) f.to = (accs().find(a => a.id !== f.acc) || {}).id || ''; }
     else { const list = cats(f.kind); if (!list.some(c => c.id === f.cat)) f.cat = (list[0] || {}).id || ''; }
     renderSheet();
   },
-  'i-vary'(el) { U.f.vary = el.dataset.k ? 1 : 0; renderSheet(); },
+  'i-vary'(el) { const k = el.dataset.k; U.f.vary = k === '1' ? 1 : 0; U.f.follow = k === 'ann' ? 1 : 0; renderSheet(); },
   'vary-ok'(el) {
     const t = findRec('tx', el.dataset.id); if (!t || t.del) return;
     const c = Object.assign({}, t); delete c.vary; put('tx', c);
@@ -2301,7 +2326,9 @@ const ACT = {
     const keep = Object.assign({}, old || { id: uid(), from: recFrom(day), o: Math.max(0, ...B.rec.map(r => r.o || 0)) + 1 });
     if (v.kind !== 'tr') delete keep.to;
     if (!U.f.vary) delete keep.vary;
-    put('rec', Object.assign(keep, v, { day }, inst, restart, U.f.vary ? { vary: 1 } : {}));
+    const fol = U.f.follow && v.kind === 'tr';
+    if (!fol) delete keep.follow;
+    put('rec', Object.assign(keep, v, { day }, inst, restart, U.f.vary && !fol ? { vary: 1 } : {}, fol ? { follow: 1 } : {}));
     closeSheet();
     const made = runRecurring();
     toast(made.length ? `已儲存，今天的 ${v.name} 已經自動記好了` : '已儲存，日子到了會自動記');

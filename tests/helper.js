@@ -1030,6 +1030,53 @@ const at = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh).getTime();
     result('H19 提前存入年度費用：存一部分後每月少存、全部存滿不用再存、從還可以花扣掉、繳費只算差額、上限與預覽、刪除', bad);
   }
 
+  // H20 固定轉帳跟著年度費用：金額每月自動算（只算從轉入帳戶繳的）、提前存入後變少、存滿那個月不記、不影響還可以花、換回每個月一樣
+  {
+    const bad = [], { ctx, page } = await fresh(at(2027, 1, 3));
+    await page.click('[data-act="guide-skip"]');
+    await page.evaluate(() => {
+      put('accounts', { id: 'a-yd', name: '元大', type: 'bank', init: 0, o: 3 });
+      put('tx', { id: 's1', kind: 'in', d: '2027-01-01', amt: 30000, acc: 'a-bank', cat: 'c-salary' });
+      put('annual', { id: 'y-ins', name: '保險', amt: 7040, mon: 12, acc: 'a-yd', cat: 'c-other', from: '2027-01', first: '2027-12', o: 1 });
+      put('annual', { id: 'y-car', name: '車險', amt: 16018, mon: 5, acc: 'a-yd', cat: 'c-other', from: '2027-01', first: '2027-05', o: 2 });
+      put('annual', { id: 'y-tax', name: '牌照稅', amt: 1200, mon: 4, acc: 'a-bank', cat: 'c-other', from: '2027-01', first: '2027-04', o: 3 }); render();
+    });
+    await page.click('[data-act="go"][data-v="settings"]'); await page.click('[data-act="rec-new"]');
+    await page.click('[data-act="i-kind"][data-k="tr"]');
+    await page.fill('#i-name', '年度費用存到元大');
+    await page.selectOption('#i-acc', 'a-bank'); await page.selectOption('#i-to', 'a-yd');
+    await page.click('[data-act="i-vary"][data-k="ann"]');
+    if (await page.$('#i-amt')) bad.push('跟著年度費用不該能填金額');
+    const sum = await page.textContent('#i-sum');
+    if (!/這個月：\$3,791（保險 \$587、車險 \$3,204）/.test(sum)) bad.push('摘要：' + sum);
+    await page.selectOption('#i-day', '5'); await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    if (!/跟著年度費用/.test(await page.textContent('#main'))) bad.push('設定頁沒標示');
+    // 1 月 5 號：自動記 3791，不影響還可以花（年度費用已經扣過）
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 1, 6)); await page.reload(); await page.waitForSelector('.hb');
+    let tx = await page.evaluate(() => allTx().filter(t => t.rec && t.kind === 'tr').map(t => [t.d, t.amt]));
+    if (JSON.stringify(tx) !== '[["2027-01-05",3791]]') bad.push('1 月：' + JSON.stringify(tx));
+    if ((await page.evaluate(() => safeSpend().left)) !== 30000 - 587 - 3204 - 300) bad.push('還可以花（轉帳不再扣，年度費用照常扣）：' + await page.evaluate(() => safeSpend().left));
+    // 1 月提前存滿車險 → 2 月只轉保險 587
+    await page.evaluate(() => put('annx', { id: 'x1', ann: 'y-car', cy: '2027-05', m: '2027-01', amt: 12814 }));
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 2, 6)); await page.reload(); await page.waitForSelector('.hb');
+    tx = await page.evaluate(() => allTx().filter(t => t.rec && t.kind === 'tr').map(t => [t.d, t.amt]));
+    if (JSON.stringify(tx[1]) !== '["2027-02-05",587]') bad.push('2 月：' + JSON.stringify(tx));
+    // 算出來是 0 的月份不記：把保險也存滿 → 3 月沒有轉帳，之後也不會補
+    await page.evaluate(() => put('annx', { id: 'x2', ann: 'y-ins', cy: '2027-12', m: '2027-02', amt: 7040 - 1174 }));
+    await page.evaluate(t => localStorage.setItem('test-now', t), at(2027, 3, 6)); await page.reload(); await page.waitForSelector('.hb');
+    tx = await page.evaluate(() => allTx().filter(t => t.rec && t.kind === 'tr').map(t => [t.d, t.amt]));
+    if (tx.length !== 2) bad.push('存滿那個月不該記：' + JSON.stringify(tx));
+    if (!(await page.evaluate(() => { const r = recs()[0]; return !!findRec('tx', `r-${r.id}-2027-03`); }))) bad.push('0 的月份要留刪除紀錄');
+    // 換回每個月一樣
+    const rid = await page.evaluate(() => recs()[0].id);
+    await page.click('[data-act="go"][data-v="settings"]'); await page.click(`[data-act="rec-edit"][data-id="${rid}"]`);
+    await page.click('[data-act="i-vary"][data-k=""]'); await page.fill('#i-amt', '1000'); await page.click('[data-act="rec-save"]'); await sheetOff(page);
+    const r = await page.evaluate(() => recs()[0]);
+    if (r.follow || r.amt !== 1000) bad.push('換回每個月一樣：' + JSON.stringify(r));
+    await ctx.close();
+    result('H20 固定轉帳跟著年度費用：每月自動算、只算轉入帳戶繳的、提前存入後變少、0 的月份不記、不影響還可以花、換回固定金額', bad);
+  }
+
   result('H6 沒有錯誤訊息', errors);
   await browser.close(); srv.close();
   process.exit(fail ? 1 : 0);

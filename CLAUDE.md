@@ -59,6 +59,7 @@
 - 動用存款：轉帳可以勾 `tx.draw=1`（`drawField()`），`safeBase()` 把它加進還可以花（`draw`／`drawList`），卡片顯示提醒；從投資帳戶轉出本來就由 `invFlow()` 加回，所以不顯示這個選項、也不重複算。`tests/helper.js` H17。
 - 年度費用（「年度費用」區段，`B.annual = [{id, name, amt, mon, acc, cat, from, first}]`）：每一期從上一期繳費月的下個月（最早 `from`）存到繳費月，每月 `round(amt ÷ 月數)`，最後一個月補零頭（`annCycle`／`annSave`）；`first` 是第一個要存的繳費月（今年已繳就是明年）。繳費紀錄 `tx.ann`＋`tx.cy`（那一期的繳費月）不算進其他已花，只算「實際繳的－已經存的」（`annMonth().adj`）；提早繳之後的月份不再存。`annDue()` 繳費月份提醒。`tests/helper.js` H18。
 - 提前存入（`B.annx = [{id, ann, cy, m, amt}]`）：`annSched(a, 那一期)` 算每個月的 `reg`（月平均）與 `ex`（提前存入）；存入的那個月照常存，剩下的再平均分給之後的月份，存滿就不再存。存入金額會從那個月的還可以花扣掉，上限是那一期還差的錢。編輯年度費用的視窗裡新增／刪除（`annx-new`、`annx-del`）。`tests/helper.js` H19。
+- 固定轉帳「跟著年度費用」（`rec.follow=1`，只有轉帳）：`runRecurring()` 每個月用 `annFollow(轉入帳戶, 月份)`（從那個帳戶繳的年度費用照月平均要存的合計，不含提前存入）當金額；算出來是 0 就放一筆刪除紀錄、不記也不補記。這筆轉帳不影響還可以花（年度費用已經扣過）。`tests/helper.js` H20。
 - 卡片收折：`render()` 之後 `makeFoldable()` 把每張有 `<h2>` 的卡片標題包成按鈕（`data-act="fold"`），收起來的記在 `cfg.fold[頁籤:標題去掉數字]`（每台裝置各自，預設全部展開）；設定頁上方有「全部收起／全部展開」（`fold-all`）。要跳到某張卡片前先 `setFold(card, false)`（例：點同步狀態會打開雲端同步）。`tests/e2e.js` E13。
 - 固定收支可以是轉帳（`kind:'tr'`＋`to`，沒有分類；只有轉去投資帳戶的會從還可以花扣掉）；`vary:1`＝金額會變動：自動記的那筆帶 `vary:1`，本本在明細頁問「金額對嗎？」（`varyTx()`，舊的先問），按「對，沒錯」（`vary-ok`）或改金額存檔後移除。改自動記的紀錄時 `tx-save` 保留 `rec`／`pi`／`pn`／`adj`。
 - 每月先存起來 `goals`（`{id, name, amt 每月, target 目標（可省略＝一直存）, from 開始月份, cheered}`，新的 book key，舊資料靠 `newBook()` 補）：`safeSpend()` = `safeBase()`（原本的算法）－這個月要存的。`goalPlan()` 從最早的 `from` 一個月一個月算：過完的月份，月底 `safeBase(m).left` 沒超支的部分才算存到（先存的先分，最後一個月只存到剛好），存到目標記 `done` 就不再扣；本本恭喜到使用者按「太好了」（`cheered:1`）。
