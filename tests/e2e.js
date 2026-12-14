@@ -264,6 +264,39 @@ function result(name, bad) { if (bad.length) fail++; console.log((bad.length ? '
     result('E12 雲端同步放在設定頁最下面，點同步狀態會捲過去', bad);
   }
 
+  // E13 卡片收折：點標題收起／展開、重新整理保留、各頁籤都能收、全部收起／展開、點同步狀態會打開雲端同步
+  {
+    const bad = [];
+    await act('go', '[data-v="settings"]');
+    const folded = () => page.$$eval('#main .card.folded', a => a.map(c => c.dataset.fold));
+    const card = () => page.locator('#main .card', { has: page.locator('h2', { hasText: '每月固定收支' }) });
+    await card().locator('.fh').click();
+    if (!(await card().locator('[data-act="rec-new"]').isHidden())) bad.push('收起後按鈕還看得到');
+    if (await card().locator('.fh').getAttribute('aria-expanded') !== 'false') bad.push('aria-expanded 沒變');
+    await page.reload(); await page.waitForSelector('#tabs button'); await act('go', '[data-v="settings"]');
+    if (!(await folded()).some(k => k.includes('每月固定收支'))) bad.push('重新整理後沒保留：' + await folded());
+    await card().locator('.fh').click();
+    if (!(await card().locator('[data-act="rec-new"]').isVisible())) bad.push('展開後按鈕看不到');
+    await page.click('[data-act="fold-all"][data-k="1"]');
+    const n = await page.$$eval('#main .card[data-fold]', a => a.length);
+    if ((await folded()).length !== n) bad.push(`全部收起：${(await folded()).length}/${n}`);
+    // 收起來時點同步狀態，雲端同步會自己打開
+    await act('go', '[data-v="list"]'); await page.click('#sync'); await page.waitForFunction(() => U.view === 'settings');
+    if (await page.$eval('#syncCard', c => c.classList.contains('folded'))) bad.push('點同步狀態沒有打開雲端同步');
+    await page.click('[data-act="fold-all"][data-k="0"]');
+    if ((await folded()).length) bad.push('全部展開後還有收起來的');
+    // 別的頁籤
+    for (const v of ['list', 'report', 'budget', 'accounts']) {
+      await act('go', `[data-v="${v}"]`);
+      const c = await page.$('#main .card[data-fold]');
+      if (!c) { if (v !== 'list') bad.push(v + ' 沒有可以收折的卡片'); continue; }
+      await page.click('#main .card[data-fold] > h2 .fh');
+      if (!(await page.$eval('#main .card[data-fold]', c => c.classList.contains('folded')))) bad.push(v + ' 收不起來');
+      await page.click('#main .card[data-fold] > h2 .fh');
+    }
+    result('E13 卡片收折：收起展開、重新整理保留、全部收起展開、各頁籤、同步狀態會打開雲端同步', bad);
+  }
+
   // E10 隨機點擊不當機
   {
     const bad = [];

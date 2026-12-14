@@ -310,6 +310,14 @@ html[data-skin="starry"] #tabs{ background:#22204a; border-top:1.5px solid rgba(
 .chk .box{ flex:none; width:22px; height:22px; border-radius:6px; border:2px solid var(--accent); display:grid; place-items:center; font-weight:700; color:var(--accent); }
 .chk > span:last-child{ min-width:0; } .chk small{ display:block; color:var(--ink2); font-size:calc(12.5px*var(--fz)); margin-top:2px; }
 .drawn{ margin:8px 0 0; padding:8px 10px; border-radius:10px; background:var(--soft); font-size:calc(14px*var(--fz)); }
+.card > h2 > .fh{ display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.card > h2 > .fh > span:first-child{ min-width:0; }
+.card > h2 > .fh .chev{ flex:none; width:1.4em; height:1.4em; display:grid; place-items:center; font-size:calc(14px*var(--fz)); line-height:1; color:var(--ink2); transition:transform .2s; }
+.card.folded > h2 > .fh .chev{ transform:rotate(-90deg); }
+.card.folded > :not(h2){ display:none !important; }
+.card.folded > h2{ margin-bottom:0; }
+.foldbar{ display:flex; justify-content:flex-end; gap:8px; margin:0 0 10px; }
+@media (prefers-reduced-motion: reduce){ .card > h2 > .fh .chev{ transition:none; } }
 .rvnote{ margin:10px 0 0; padding:8px 10px; border-radius:10px; background:var(--soft); font-size:calc(14px*var(--fz)); }
 .spend .setrow > span:last-child{ font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
 /* 設定頁的外觀選擇 */
@@ -1308,7 +1316,8 @@ function vSettings() {
       : SY.st === 'busy' ? '同步中…' : SY.msg || '尚未同步';
   const catList = kind => cats(kind).map(c => `<div class="setrow"><span class="nm">${h(c.ic || '')} ${h(c.name)}</span>` +
     `<button class="btn" data-act="cat-edit" data-id="${h(c.id)}">修改</button></div>`).join('');
-  return `<div class="card"><h2>📘 小幫手本本</h2><div class="hb" style="margin:0"><div class="who">${buddy('smile')}</div><div class="bub">` +
+  return `<div class="foldbar"><button class="mini" data-act="fold-all" data-k="1">全部收起</button><button class="mini" data-act="fold-all" data-k="0">全部展開</button></div>` +
+    `<div class="card"><h2>📘 小幫手本本</h2><div class="hb" style="margin:0"><div class="who">${buddy('smile')}</div><div class="bub">` +
     `有新的錢包、或想重新設定每個錢包現在有多少錢，可以再叫我一次！<div class="qk"><button class="mini" data-act="guide">請本本幫我設定錢包</button></div></div></div></div>` +
 
     `<div class="card"><h2>快速記帳按鈕</h2><p class="muted">明細頁上面的按鈕，點一下就記好一筆。</p>` +
@@ -1623,8 +1632,25 @@ function keepFocus(fn) {
   const n = document.querySelector(`[data-in="${key}"]${a.dataset.id ? `[data-id="${CSS.escape(a.dataset.id)}"]` : ''},[data-cfg="${key}"]`);
   if (n) { n.focus(); if (sel) try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
 }
+/** 卡片可以收折：有標題的卡片，標題變成按鈕；收起來的記在 cfg.fold（每台裝置各自） */
+const foldKey = (v, t) => v + ':' + t.replace(/[\d\s$,]/g, '');
+function makeFoldable() {
+  const fold = cfg.fold || {};
+  for (const c of document.querySelectorAll('#main .card')) {
+    const h2 = c.querySelector(':scope > h2'); if (!h2) continue;
+    const k = foldKey(U.view, h2.textContent), on = !!fold[k];
+    c.dataset.fold = k; c.classList.toggle('folded', on);
+    h2.innerHTML = `<button class="fh" data-act="fold" aria-expanded="${on ? 'false' : 'true'}"><span>${h2.innerHTML}</span><span class="chev" aria-hidden="true">▾</span></button>`;
+  }
+}
+function setFold(c, on) {
+  cfg.fold = cfg.fold || {};
+  if (on) cfg.fold[c.dataset.fold] = 1; else delete cfg.fold[c.dataset.fold];
+  c.classList.toggle('folded', on);
+  const b = c.querySelector(':scope > h2 > .fh'); if (b) b.setAttribute('aria-expanded', on ? 'false' : 'true');
+}
 function render() {
-  keepFocus(() => { $('#main').innerHTML = VIEWS[U.view](); });
+  keepFocus(() => { $('#main').innerHTML = VIEWS[U.view](); makeFoldable(); });
   $('#tabs').innerHTML = TABS.map(([k, ic, t]) => `<button class="${U.view === k ? 'on' : ''}" data-act="go" data-v="${k}"${U.view === k ? ' aria-current="page"' : ''}><b aria-hidden="true">${skinOf() ? SKIN_TABS[skinOf()][k] : ic}</b>${t}</button>`).join('');
   $('#fab').style.display = U.view === 'list' || U.view === 'report' ? '' : 'none';
   drawSync();
@@ -1903,6 +1929,7 @@ const ACT = {
       if (U.view !== 'settings') { U.view = 'settings'; render(); } else toast(msg);
       // 雲端同步在設定頁最下面：捲過去並把游標放在還沒填的欄位
       const card = $('#syncCard'), inp = $(!canSync() ? '#s-api' : '#s-token');
+      if (card && card.classList.contains('folded')) { setFold(card, false); saveCfg(); }
       if (card) card.scrollIntoView({ block: 'start' });
       if (inp) inp.focus({ preventScroll: true });
       return;
@@ -1963,6 +1990,8 @@ const ACT = {
     toast(up.length ? (up[0].lv === 2 ? '⚠ ' : '! ') + budgetMsg(up[0]) : f.id ? '已修改' : '記好了！', up.length ? 4000 : 0);
   },
   'f-unresv'() { U.f.resv = ''; renderSheet(); },
+  fold(el) { const c = el.closest('.card'); if (!c) return; setFold(c, !c.classList.contains('folded')); saveCfg(); },
+  'fold-all'(el) { for (const c of document.querySelectorAll('#main .card[data-fold]')) setFold(c, el.dataset.k === '1'); saveCfg(); },
   'f-unann'() { U.f.ann = ''; U.f.cy = ''; renderSheet(); },
   'ann-new'() { const cur = mOf(dstr()), a = accs(); openSheet('ann', { id: '', name: '', amt: '', mon: String(+cur.slice(5)), acc: (a.find(x => x.id === cfg.lastAcc) || a[0] || {}).id || '', cat: (cats('out').find(c => /保險/.test(c.name)) || cats('out')[0] || {}).id || '', paid: 0 }); },
   'ann-edit'(el) { const a = findRec('annual', el.dataset.id); if (a && !a.del) openSheet('ann', { id: a.id, name: a.name, amt: String(a.amt), mon: String(a.mon), acc: a.acc || '', cat: a.cat || '', from: a.from, first: a.first || '' }); },
